@@ -1025,28 +1025,41 @@ class HFRenderer(Renderer):
             return cached
         sentinel = "chatbricks_content_sentinel"
         leading, trailing = "", ""
-        try:
-            probe = [
-                {"role": "user", "content": "probe"},
-                {"role": "assistant", "content": sentinel},
-            ]
-            with_asst = self.template.tokenizer.apply_chat_template(
-                probe, tokenize=False, add_generation_prompt=False
-            )
-            gen = self.template.tokenizer.apply_chat_template(
-                probe[:1], tokenize=False, add_generation_prompt=True
-            )
+        # Some templates refuse an assistant message without a reasoning field
+        # (K2-Horizon raises "Assistant message is missing a thinking field");
+        # for those the probe is repeated with an empty ``reasoning_content``.
+        # Without it the probe fails, the glue stays empty, and a spliced turn
+        # that was cut at the token limit is left without its terminator.
+        probes = (
+            {"role": "assistant", "content": sentinel},
+            {"role": "assistant", "content": sentinel, "reasoning_content": ""},
+        )
+        error = None
+        for assistant in probes:
+            try:
+                probe = [{"role": "user", "content": "probe"}, assistant]
+                with_asst = self.template.tokenizer.apply_chat_template(
+                    probe, tokenize=False, add_generation_prompt=False
+                )
+                gen = self.template.tokenizer.apply_chat_template(
+                    probe[:1], tokenize=False, add_generation_prompt=True
+                )
+            except Exception as e:
+                error = e
+                continue
+            error = None
             content_elem = with_asst[self._find_prefix_length(gen, with_asst):]
             idx = content_elem.find(sentinel)
             if idx != -1:
                 leading = content_elem[:idx]
                 trailing = content_elem[idx + len(sentinel):]
-        except Exception as e:  # pragma: no cover - defensive
+            break
+        if error is not None:
             logger.warning(
                 "[chat-bricks] assistant-glue probe failed for %s (%s); "
                 "token_ids splice will add no surrounding glue.",
                 self.template.name,
-                e,
+                error,
             )
         self._assistant_glue_cache = (leading, trailing)
         _ASSISTANT_GLUE_CACHE[key] = (leading, trailing)
