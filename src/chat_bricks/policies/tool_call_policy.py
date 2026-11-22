@@ -1,0 +1,250 @@
+"""Tool-call and tool-result policies: how calls and their results are written.
+
+A tool call is written from three nested strings, each named after the
+placeholder it fills:
+
+* ``tool_calls`` – the wrapper around all calls of a turn; fills ``{tool_calls}``
+  in ``assistant_template`` and contains ``{tool_call}``.
+* ``tool_call``  – one call; contains ``{name}`` and ``{arguments}`` (and may use
+  ``{id}`` / ``{index}``).
+* ``arguments``  – how the arguments dictionary becomes text: a
+  :class:`JsonObject` or one piece of text per argument (:class:`PerArgument`).
+
+A policy may also carry ``instructions``: the text that tells the model how to
+write a call in this format. It fills ``{call_instructions}`` in the tools or
+system template, so the format and its description are defined in one place.
+
+Tool results follow the same shape: ``tool_results`` wraps the turn and contains
+``{tool_result}``; ``tool_result`` wraps one result and contains ``{content}``.
+
+All strings follow ``str.format`` conventions (``{{`` and ``}}`` are literal
+braces), but only the placeholders listed above are substituted, in one pass, so
+values that themselves contain braces are safe.
+"""
+
+import dataclasses
+import json
+import re
+from typing import Any, Callable, Dict, List, Optional, Union
+
+
+def fill(template: str, **values) -> str:
+    """Substitute ``{name}`` placeholders in one pass; ``{{``/``}}`` are braces.
+
+    Unlike ``str.format`` the substituted values are never re-scanned, and
+    unknown ``{...}`` text is left alone.
+    """
+    if not values:
+        return template.replace("{{", "{").replace("}}", "}")
+    names = "|".join(re.escape(name) for name in values)
+    pattern = re.compile(r"\{\{|\}\}|\{(" + names + r")\}")
+
+    def substitute(match):
+        if match.group(0) == "{{":
+            return "{"
+        if match.group(0) == "}}":
+            return "}"
+        return str(values[match.group(1)])
+
+    return pattern.sub(substitute, template)
+
+
+@dataclasses.dataclass
+class Json:
+    """How a value is JSON-encoded inside a tool call."""
+
+    ensure_ascii: bool = False
+    separators: Optional[tuple] = None
+    sort_keys: bool = False
+
+    def dumps(self, value) -> str:
+        return json.dumps(
+            value,
+            ensure_ascii=self.ensure_ascii,
+            separators=self.separators,
+            sort_keys=self.sort_keys,
+        )
+
+
+@dataclasses.dataclass
+class JsonObject:
+    """Arguments written as one JSON object: ``{"city": "Paris", "days": 3}``.
+
+    Args:
+        json: Encoding of an arguments dictionary.
+        raw_strings: Arguments that arrive as a string are written exactly as
+            given (what most chat templates do). When False a JSON string is
+            parsed and re-encoded with ``json``. A string that is not valid JSON
+            is always written as is.
+    """
+
+    json: Json = dataclasses.field(default_factory=Json)
+    raw_strings: bool = True
+
+    def format(self, arguments, name: str = "", tools=None, raw: str = None) -> str:
+        if raw is not None and self.raw_strings:
+            return raw
+        if isinstance(arguments, str):
+            return arguments
+        return self.json.dumps(arguments)
+
+
+@dataclasses.dataclass
+class PerArgument:
+    """Arguments written as one piece of text per argument, joined together.
+
+    Args:
+        argument: The text for one argument. Placeholders: ``{key}`` (the
+            argument name), ``{value}``, ``{is_string}`` (``true``/``false``) and
+            ``{type}`` (needs ``type_from``).
+        separator: Text between arguments.
+        strings: ``"verbatim"`` writes string values as they are; ``"json"``
+            JSON-quotes them like every other value.
+        json: Encoding of non-string values.
+        type_from: ``(tools, tool_name, key, value) -> str`` giving ``{type}``,
+            for formats that write each argument's declared type.
+
+    Arguments that arrive as a string that is not valid JSON are treated as a
+    single string argument named ``arguments``.
+    """
+
+    argument: str
+    separator: str = ""
+    strings: str = "verbatim"
+    json: Json = dataclasses.field(default_factory=Json)
+    type_from: Optional[Callable[[Any, str, str, Any], str]] = None
+
+    def __post_init__(self):
+        if self.strings not in ("verbatim", "json"):
+            raise ValueError("PerArgument.strings must be 'verbatim' or 'json'.")
+        if "{type}" in self.argument and self.type_from is None:
+            raise ValueError("PerArgument uses {type} but no type_from is given.")
+
+    def format(self, arguments, name: str = "", tools=None, raw: str = None) -> str:
+        if isinstance(arguments, str):
+            arguments = {"arguments": arguments}
+        pieces = []
+        for key, value in arguments.items():
+            is_string = isinstance(value, str)
+            if is_string and self.strings == "verbatim":
+                text = value
+            else:
+                text = self.json.dumps(value)
+            values = dict(key=key, value=text, is_string="true" if is_string else "false")
+            if self.type_from is not None:
+                values["type"] = self.type_from(tools, name, key, value)
+            pieces.append(fill(self.argument, **values))
+        return self.separator.join(pieces)
+
+
+@dataclasses.dataclass
+class ToolCallPolicy:
+    """How an assistant turn's tool calls are written. See the module docstring."""
+
+    tool_call: str
+    arguments: Union[JsonObject, PerArgument] = dataclasses.field(default_factory=JsonObject)
+    tool_calls: str = "{tool_call}"
+    separator: str = ""
+    # Text between the turn's content and its tool calls, written only when the
+    # content is not empty (e.g. Qwen puts a newline there).
+    after_content: str = ""
+    # How to write a call in this format, as told to the model. Fills
+    # ``{call_instructions}`` in the tools / system template.
+    instructions: str = ""
+
+    def __post_init__(self):
+        if "{tool_call}" not in self.tool_calls:
+            raise ValueError("ToolCallPolicy.tool_calls must contain {tool_call}.")
+        if "{name}" not in self.tool_call:
+            raise ValueError("ToolCallPolicy.tool_call must contain {name}.")
+
+    @staticmethod
+    def _normalize(tool_call: Dict):
+        """(name, arguments, id, raw) from an OpenAI-style or flat tool call.
+        Arguments given as a JSON string are parsed (an unparseable string is
+        kept); ``raw`` is that original string, or None."""
+        function = tool_call["function"] if "function" in tool_call else tool_call
+        arguments = function.get("arguments", {})
+        raw = arguments if isinstance(arguments, str) else None
+        if isinstance(arguments, str):
+            try:
+                parsed = json.loads(arguments)
+                if isinstance(parsed, dict):
+                    arguments = parsed
+            except Exception:
+                pass
+        if arguments is None:
+            arguments = {}
+        call_id = tool_call.get("id", function.get("id", ""))
+        return function["name"], arguments, call_id, raw
+
+    def render(self, tool_calls: List[Dict], tools=None, has_content: bool = False) -> str:
+        rendered = []
+        for index, tool_call in enumerate(tool_calls):
+            name, arguments, call_id, raw = self._normalize(tool_call)
+            rendered.append(
+                fill(
+                    self.tool_call,
+                    name=name,
+                    arguments=self.arguments.format(
+                        arguments, name=name, tools=tools, raw=raw
+                    ),
+                    id=call_id or "",
+                    index=index,
+                )
+            )
+        block = fill(self.tool_calls, tool_call=self.separator.join(rendered))
+        return (self.after_content if has_content else "") + block
+
+
+@dataclasses.dataclass
+class ToolResultPolicy:
+    """How tool results are written.
+
+    Args:
+        tool_result: One result; contains ``{content}``.
+        tool_results: The whole tool turn; contains ``{tool_result}``.
+        separator: Text between results merged into one turn.
+        merge: Consecutive tool messages share one turn. When False every tool
+            message is a turn of its own.
+        merge_following_user: A user message right after the results joins the
+            same turn, after ``separator``.
+        content_separator: Text between the parts of one result whose content
+            is a list of parts.
+        order: ``"message"`` keeps the order of the tool messages; ``"call"``
+            sorts merged results by the order of the calls they answer (matched
+            by ``tool_call_id``; results without a known id keep their place
+            at the front, as stable sorting leaves them).
+    """
+
+    tool_result: str = "{content}"
+    tool_results: str = "{tool_result}"
+    separator: str = ""
+    merge: bool = True
+    merge_following_user: bool = False
+    content_separator: str = ""
+    order: str = "message"
+
+    def __post_init__(self):
+        if "{content}" not in self.tool_result:
+            raise ValueError("ToolResultPolicy.tool_result must contain {content}.")
+        if "{tool_result}" not in self.tool_results:
+            raise ValueError("ToolResultPolicy.tool_results must contain {tool_result}.")
+        if self.order not in ("message", "call"):
+            raise ValueError("ToolResultPolicy.order must be 'message' or 'call'.")
+        if self.merge_following_user and not self.merge:
+            raise ValueError("merge_following_user needs merge=True.")
+
+    def sort(self, tool_messages: List[Dict], call_ids: List[str]) -> List[Dict]:
+        if self.order != "call" or len(tool_messages) < 2 or not call_ids:
+            return tool_messages
+        position = {call_id: index for index, call_id in enumerate(call_ids) if call_id}
+        return sorted(
+            tool_messages, key=lambda m: position.get(m.get("tool_call_id", ""), 0)
+        )
+
+    def render(self, contents: List[str], following_user_text: Optional[str] = None) -> str:
+        parts = [fill(self.tool_result, content=content) for content in contents]
+        if following_user_text is not None:
+            parts.append(following_user_text)
+        return fill(self.tool_results, tool_result=self.separator.join(parts))

@@ -60,7 +60,11 @@ def test_template_tokenize(template, messages, tools, add_generation_prompt, ena
 
     hf_inputs = tokenizer(prompt, return_tensors="pt")
 
-    implemented_inputs = tokenize_conversation(messages, tokenizer, template, max_length=4096, tools=tools, add_generation_prompt=add_generation_prompt, return_tensors="pt", enable_thinking=enable_thinking)
+    # This test only compares token ids with the tokenizer's own, across both
+    # thinking settings for every conversation. Half of those pairings are ones
+    # the prefill check rejects for training (e.g. a turn with reasoning
+    # tokenized with thinking off), so the check is switched off here.
+    implemented_inputs = tokenize_conversation(messages, tokenizer, template, max_length=4096, tools=tools, add_generation_prompt=add_generation_prompt, return_tensors="pt", enable_thinking=enable_thinking, on_prefill_mismatch="ignore")
 
     assert torch.equal(hf_inputs["input_ids"], implemented_inputs["input_ids"]), f"""template: {template}
 messages: {messages}

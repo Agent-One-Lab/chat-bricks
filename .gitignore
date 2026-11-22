@@ -12,3 +12,8 @@
 .ipynb_checkpoints
 .ruff_cache
 dist
+
+.venv
+
+# test fixture data is generated or downloaded (see its README), never tracked
+tests/test_builtin_templates/fixtures/deepseek_v4/*.txt

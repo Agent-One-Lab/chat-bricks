@@ -126,11 +126,24 @@ class Chat:
             }
             if "tool_calls" in message:
                 hf_message["tool_calls"] = message["tool_calls"]
+            # ``tool_call_id`` ties a tool result to its call (templates that
+            # order or label results need it); ``tools`` is a catalogue attached
+            # to one message rather than to the whole conversation.
+            for key in ("tool_call_id", "tools"):
+                if key in message:
+                    hf_message[key] = message[key]
             # Reasoning must survive normalization: HF chat templates (e.g.
             # Qwen3) read ``reasoning_content`` to render <think> blocks, and
             # dropping it here silently trains empty thinking.
             if "reasoning_content" in message:
                 hf_message["reasoning_content"] = message["reasoning_content"]
+            # ``reasoning`` is the common alias of ``reasoning_content``, and
+            # ``reasoning_effort`` records the effort level a turn was sampled
+            # at (templates whose think tag depends on effort read it back).
+            # Templates may also declare native reasoning fields of their own.
+            for key in self._reasoning_fields():
+                if key in message:
+                    hf_message[key] = message[key]
             # Generated token ids must survive normalization too: tokenization
             # splices them for assistant turns to avoid retokenization drift.
             # Dropping them here falls back to re-encoding text, which is what
@@ -143,6 +156,13 @@ class Chat:
             self._convert_single_message_to_hf_format(message)
 
         return hf_messages
+
+    def _reasoning_fields(self) -> List[str]:
+        fields = ["reasoning", "reasoning_effort"]
+        aliases = getattr(self.template, "aliases", None)
+        if aliases is not None:
+            fields += list(aliases.message_effort)
+        return fields
 
     def set_messages(self, messages: List[Dict]):
         """Set the messages for the chat."""

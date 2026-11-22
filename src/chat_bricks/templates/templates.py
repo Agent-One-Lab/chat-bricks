@@ -10,9 +10,12 @@ from collections import defaultdict
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple, Union
 
-from ..policies import AssistantPolicy, GlobalPolicy, SkillPolicy, SystemPolicy, ToolPolicy
+from ..policies import (Aliases, Argument, AssistantPolicy, By, GlobalPolicy,
+                        PrefillMismatchError, ReasoningPolicy, SkillPolicy, SystemPolicy,
+                        TemplateArgumentError, ToolCallPolicy, ToolPolicy,
+                        ToolResultPolicy, resolve_arguments)
 from .jinja_generator import JinjaGenerator
-from .renderer import Qwen3Renderer, Renderer
+from .renderer import Renderer
 
 if TYPE_CHECKING:
     from transformers import PreTrainedTokenizer
@@ -109,6 +112,48 @@ def _encode_element_with_token_ids(tokenizer, element: str, entry):
     return cur
 
 
+def _train_on_last_turn_only(mask_flags: List[bool]) -> None:
+    """Mask every trained span except the last one, in place."""
+    last_trained = -1
+    for i in range(len(mask_flags) - 1, -1, -1):
+        if not mask_flags[i]:
+            last_trained = i
+            break
+    for i in range(0, last_trained):
+        mask_flags[i] = True
+
+
+def _report_prefill_mismatches(mismatches: List[Dict], mode: str, template_name: str) -> None:
+    """Raise, warn or stay silent about trained turns whose prefill is wrong."""
+    if mode not in ("raise", "warn", "ignore"):
+        raise ValueError("on_prefill_mismatch must be 'raise', 'warn' or 'ignore'.")
+    if not mismatches or mode == "ignore":
+        return
+    first = mismatches[0]
+    setting = f"enable_thinking={first['enable_thinking']}"
+    if first["has_reasoning"]:
+        problem = (
+            f"has reasoning, so it is trained after {first['actual']!r}, but with "
+            f"{setting} the model is prompted with {first['expected']!r}"
+        )
+        fix = "pass enable_thinking=True"
+    else:
+        problem = (
+            f"has no reasoning, so it is trained after {first['actual']!r}, but with "
+            f"{setting} the model is prompted with {first['expected']!r}"
+        )
+        fix = "pass enable_thinking=False, or give the message its reasoning"
+    message = (
+        f"Template '{template_name}': assistant message {first['message_index']} {problem}. "
+        f"Training on it would teach a continuation of a prompt the model never sees. "
+        f"To fix: {fix}. ({len(mismatches)} such turn(s) in this conversation; pass "
+        f"on_prefill_mismatch='warn' or 'ignore' to tokenize anyway.)"
+    )
+    if mode == "raise":
+        raise PrefillMismatchError(message)
+    logger.warning(message)
+
+
 @dataclasses.dataclass
 class Template:
     """Class that holds all the components of a chat template. Convert messages to string prompts, tokenize messages to token ids, and generate jinja-based chat templates.
@@ -136,6 +181,20 @@ class Template:
         system_policy: The system message policy, controls the behavior of forming the system message
         tool_policy: The tool policy for the template, controls the behavior of forming tools.
         skill_policy: The skill policy for the template, controls how skill entries are rendered.
+        reasoning: The reasoning policy: how thinking is written, switched off and
+            dropped from history. Fills ``{think_block}`` in ``assistant_template`` and
+            ``{think_prefill}`` in ``generation_prompt``, and adds the shared arguments
+            ``enable_thinking`` / ``preserve_thinking`` / ``reasoning_effort``.
+        tool_call_policy: How tool calls are written (wrapper, one call, argument
+            style). Replaces ``tool_calls_template`` / ``single_tool_call_template`` and
+            a tool-call content processor. May be a ``By`` over a template argument.
+        tool_result_policy: How tool results are written, merged and ordered.
+            Replaces ``observations_template`` / ``single_observation_template``.
+        extra_roles: ``{role: brick}`` for roles beyond system/user/assistant/tool.
+            The brick takes ``{content}`` and optionally ``{tools}`` (tools attached
+            to that message). Extra-role messages are never trained on.
+        arguments: Model-specific arguments this template accepts at render time.
+        aliases: The model's native names for shared arguments and message fields.
     """
 
     # The name of this template
@@ -190,6 +249,17 @@ class Template:
     tool_policy: "ToolPolicy" = None
     # Skill policy for this template
     skill_policy: "SkillPolicy" = None
+    # Reasoning policy for this template (None: the template has no thinking)
+    reasoning: "ReasoningPolicy" = None
+    # Tool-call / tool-result policies (None: the legacy template fields apply)
+    tool_call_policy: Union["ToolCallPolicy", "By"] = None
+    tool_result_policy: Union["ToolResultPolicy", "By"] = None
+    # Bricks for roles beyond system / user / assistant / tool
+    extra_roles: Dict[str, str] = None
+    # Model-specific render-time arguments
+    arguments: List["Argument"] = None
+    # Native names for shared arguments / message fields
+    aliases: "Aliases" = None
 
     ## vision part
     vision_start: str = None
@@ -212,6 +282,86 @@ class Template:
             self.assistant_policy = AssistantPolicy()
         if self.skill_policy is None:
             self.skill_policy = SkillPolicy()
+        self._check_reasoning_bricks()
+        # Fail at definition time on duplicate / clashing argument names, and on
+        # a By that names an undeclared argument or misses one of its values.
+        declared = {a.name: a for a in self.declared_arguments()}
+        for choice in (self.tool_call_policy, self.tool_result_policy, self.tool_policy.formatter):
+            if isinstance(choice, By):
+                choice.check(declared, self.name)
+        # Argument-driven placeholders need the policy that fills them.
+        prompt_bricks = "".join(
+            brick or ""
+            for brick in (
+                self.system_template,
+                self.default_system_template,
+                self.tools_template,
+                self.global_policy.prefix if self.global_policy else None,
+            )
+        )
+        if "{call_instructions}" in prompt_bricks and self.tool_call_policy is None:
+            raise TemplateArgumentError(
+                f"Template '{self.name}' uses {{call_instructions}}, which is filled "
+                f"from ToolCallPolicy(instructions=...), but has no tool_call_policy."
+            )
+        if "{effort_text}" in prompt_bricks and self.reasoning is None:
+            raise TemplateArgumentError(
+                f"Template '{self.name}' uses {{effort_text}}, which is filled from "
+                f"the reasoning policy's Effort(text=...), but has no reasoning policy."
+            )
+        for role in self.extra_roles or {}:
+            if role in ("system", "user", "assistant", "tool"):
+                raise TemplateArgumentError(
+                    f"Template '{self.name}': '{role}' is a standard role and cannot "
+                    f"be redefined in extra_roles."
+                )
+
+    def _check_reasoning_bricks(self):
+        """A reasoning policy needs its two placeholders in the right bricks."""
+        if self.reasoning is None:
+            return
+        assistant = self.assistant_template or ""
+        if "{think_block}" not in assistant or "{content}" not in assistant:
+            raise TemplateArgumentError(
+                f"Template '{self.name}' has a reasoning policy, so its "
+                f"assistant_template must contain {{think_block}} and {{content}}."
+            )
+        if assistant.index("{think_block}") > assistant.index("{content}"):
+            raise TemplateArgumentError(
+                f"Template '{self.name}': {{think_block}} must come before {{content}} "
+                f"in assistant_template."
+            )
+        if self.generation_prompt and "{think_prefill}" not in self.generation_prompt:
+            raise TemplateArgumentError(
+                f"Template '{self.name}' has a reasoning policy, so its "
+                f"generation_prompt must contain {{think_prefill}}."
+            )
+
+    def declared_arguments(self) -> List["Argument"]:
+        """Every argument this template accepts: the ones its reasoning policy
+        implies plus its model-specific ones."""
+        declared = list(self.reasoning.arguments()) if self.reasoning is not None else []
+        declared += list(self.arguments or [])
+        names = [a.name for a in declared]
+        duplicates = sorted({n for n in names if names.count(n) > 1})
+        if duplicates:
+            raise TemplateArgumentError(
+                f"Template '{self.name}' declares argument(s) {duplicates!r} more than once."
+            )
+        return declared
+
+    def resolve_arguments(self, kwargs: Dict[str, Any] = None) -> Dict[str, Any]:
+        """Validate render-time keyword arguments and fill in defaults.
+
+        Raises :class:`TemplateArgumentError` for a name the template does not
+        declare or a value it does not allow.
+        """
+        resolved = resolve_arguments(
+            self.declared_arguments(), dict(kwargs or {}), self.aliases, self.name
+        )
+        if self.reasoning is not None:
+            self.reasoning.validate(resolved, self.name)
+        return resolved
 
     def _register_vision_processor(self):
         """Automatically register a vision processor for this template"""
@@ -266,7 +416,10 @@ class Template:
             or self.tools_template
             or self.user_template_with_tools
         )
-        return bool(has_tool_slot and self.observations_template)
+        return bool(
+            has_tool_slot
+            and (self.observations_template or self.tool_result_policy is not None)
+        )
 
     def render(
         self,
@@ -275,6 +428,7 @@ class Template:
         skills=None,
         add_generation_prompt: bool = False,
         train_on_last_turn_only: bool = False,
+        **kwargs,
     ) -> Tuple[str, List[str], List[bool]]:
         """
         Render the messages to a string prompt by applying the chat template. The render logic is implemented in the `Renderer` class.
@@ -287,30 +441,43 @@ class Template:
                 (either as dict keys or attributes). The template's ``skills_template`` and
                 ``single_skill_template`` (or ``skill_policy``) control the rendered form.
             add_generation_prompt: Whether to add the generation prompt
+            **kwargs: Template arguments (e.g. ``enable_thinking``,
+                ``reasoning_effort``). Only arguments the template declares are
+                accepted; anything else raises ``TemplateArgumentError``.
 
         Returns:
             prompt: The final prompt string
             elements: The list of string *elements* that compose the prompt
             mask_flags: The list of mask flags for the elements
         """
-        prompt, elements, mask_flags, element_token_ids = Renderer(self).render(
+        prompt, elements, mask_flags, element_token_ids, _ = self._render_checked(
+            messages, tools, skills, add_generation_prompt, train_on_last_turn_only, kwargs
+        )
+        return prompt, elements, mask_flags, element_token_ids
+
+    def _render_checked(
+        self, messages, tools, skills, add_generation_prompt, train_on_last_turn_only, kwargs
+    ):
+        """``render`` plus the prefill mismatches of the turns left trainable."""
+        arguments = self.resolve_arguments(kwargs)
+        renderer = Renderer(self, arguments)
+        prompt, elements, mask_flags, element_token_ids = renderer.render(
             messages, tools, skills, add_generation_prompt
         )
+        # Each assistant turn yields exactly one trainable element, in order.
+        trained = [i for i, masked in enumerate(mask_flags) if not masked]
 
-        # If training only on the last turn, keep only the last masked segment
-        # (where mask_flag is True) as 1 and set all previous masked segments to 0.
-        if train_on_last_turn_only and len(mask_flags) > 0:
-            last_one_idx = -1
-            for i in range(len(mask_flags) - 1, -1, -1):
-                if not mask_flags[i]:
-                    last_one_idx = i
-                    break
+        if train_on_last_turn_only:
+            _train_on_last_turn_only(mask_flags)
 
-            if last_one_idx != -1:
-                for i in range(0, last_one_idx):
-                    mask_flags[i] = True
-
-        return prompt, elements, mask_flags, element_token_ids
+        mismatches = []
+        if len(trained) == len(renderer._turn_checks):
+            mismatches = [
+                check
+                for index, check in zip(trained, renderer._turn_checks)
+                if check is not None and not mask_flags[index]
+            ]
+        return prompt, elements, mask_flags, element_token_ids, mismatches
 
     def encode(
         self,
@@ -322,6 +489,7 @@ class Template:
         add_generation_prompt=False,
         processor=None,
         train_on_last_turn_only=False,
+        on_prefill_mismatch: str = "raise",
         **kwargs,
     ) -> str:
         """Encode the messages to token ids.
@@ -334,6 +502,10 @@ class Template:
             skills: Optional list of skill objects to render into the system prompt.
             add_generation_prompt: Whether to add the generation prefix
             processor: The processor for vision templates
+            on_prefill_mismatch: What to do when a trained assistant turn does not
+                start where the generation prompt ends under the arguments in use
+                (e.g. a turn without reasoning tokenized with thinking on):
+                ``"raise"`` a ``PrefillMismatchError``, ``"warn"``, or ``"ignore"``.
 
         Returns:
             inputs: The dictionary of input ids, attention mask, labels, and action mask
@@ -352,6 +524,7 @@ class Template:
                 add_generation_prompt=add_generation_prompt,
                 processor=processor,
                 train_on_last_turn_only=train_on_last_turn_only,
+                on_prefill_mismatch=on_prefill_mismatch,
                 **kwargs,
             )
         else:
@@ -364,6 +537,7 @@ class Template:
                 skills=skills,
                 add_generation_prompt=add_generation_prompt,
                 train_on_last_turn_only=train_on_last_turn_only,
+                on_prefill_mismatch=on_prefill_mismatch,
                 **kwargs,
             )
 
@@ -376,13 +550,15 @@ class Template:
         skills=None,
         add_generation_prompt=False,
         train_on_last_turn_only=False,
+        on_prefill_mismatch: str = "raise",
         **kwargs,
     ) -> str:
         logger.debug(f"[Template] Encoding standard for template: {self.name}")
         """Standard encoding without vision support"""
-        prompt, elements, mask_flags, element_token_ids = self.render(
-            messages, tools=tools, skills=skills, add_generation_prompt=add_generation_prompt, train_on_last_turn_only=train_on_last_turn_only, **kwargs
+        prompt, elements, mask_flags, element_token_ids, mismatches = self._render_checked(
+            messages, tools, skills, add_generation_prompt, train_on_last_turn_only, kwargs
         )
+        _report_prefill_mismatches(mismatches, on_prefill_mismatch, self.name)
         input_ids = []
         attention_mask = []
         labels = []
@@ -431,6 +607,7 @@ class Template:
         add_generation_prompt=False,
         processor=None,
         train_on_last_turn_only=False,
+        on_prefill_mismatch: str = "raise",
         **kwargs,
     ) -> str:
         logger.debug(
@@ -450,9 +627,10 @@ class Template:
         # Get base prompt and mask information. The vision alignment path does
         # not splice generated ids (no token_ids source for image turns yet), so
         # the 4th render output is intentionally ignored here.
-        prompt, elements, mask_flags, _ = self.render(
-            messages, tools=tools, skills=skills, add_generation_prompt=add_generation_prompt, train_on_last_turn_only=train_on_last_turn_only, **kwargs
+        prompt, elements, mask_flags, _, mismatches = self._render_checked(
+            messages, tools, skills, add_generation_prompt, train_on_last_turn_only, kwargs
         )
+        _report_prefill_mismatches(mismatches, on_prefill_mismatch, self.name)
 
         # Extract vision inputs
         images, videos = extract_vision_inputs_from_messages(messages)
@@ -526,8 +704,20 @@ class Template:
         """
         if self.chat_template:
             return self.chat_template
-        else:
-            return JinjaGenerator(self).generate_jinja_template()
+        if (
+            self.reasoning is not None
+            or self.arguments
+            or self.tool_call_policy is not None
+            or self.tool_result_policy is not None
+            or self.extra_roles
+        ):
+            raise NotImplementedError(
+                f"Jinja export is not available yet for template '{self.name}': it "
+                f"uses a reasoning, tool-call or tool-result policy, extra roles or "
+                f"template arguments, which the Jinja generator cannot translate. "
+                f"Set `chat_template` to supply one."
+            )
+        return JinjaGenerator(self).generate_jinja_template()
 
     def render_with_mask(
         self,
@@ -583,6 +773,12 @@ class Template:
             tool_policy=deepcopy(self.tool_policy),
             skill_policy=deepcopy(self.skill_policy),
             assistant_policy=deepcopy(self.assistant_policy),
+            reasoning=deepcopy(self.reasoning),
+            tool_call_policy=deepcopy(self.tool_call_policy),
+            tool_result_policy=deepcopy(self.tool_result_policy),
+            extra_roles=deepcopy(self.extra_roles),
+            arguments=deepcopy(self.arguments),
+            aliases=deepcopy(self.aliases),
             chat_template=self.chat_template,
         )
 
@@ -603,18 +799,29 @@ class Template:
 
 
 class Qwen3Template(Template):
-    def render(
-        self,
-        messages: List[Dict],
-        tools=None,
-        skills=None,
-        add_generation_prompt: bool = False,
-        enable_thinking: bool = False,
-        **kwargs,
-    ) -> str:
-        return Qwen3Renderer(self).render(
-            messages, tools, skills, add_generation_prompt, enable_thinking
+    """Deprecated: Qwen3's thinking behaviour is now a ``ReasoningPolicy``.
+
+    This class used to hard-code Qwen3's ``<think>`` handling in its own
+    renderer. It is kept only so existing imports work; it renders exactly like
+    ``Template`` and therefore needs a ``reasoning`` policy. See the ``qwen3``
+    builtin for the policy that reproduces the old behaviour.
+    """
+
+    def __post_init__(self):
+        import warnings
+
+        warnings.warn(
+            "Qwen3Template is deprecated; use Template(..., reasoning=ReasoningPolicy(...)).",
+            DeprecationWarning,
+            stacklevel=3,
         )
+        if self.reasoning is None:
+            raise TemplateArgumentError(
+                f"Qwen3Template '{self.name}' has no reasoning policy. Its built-in "
+                f"<think> handling was removed: pass reasoning=ReasoningPolicy(...) and "
+                f"put {{think_block}} in assistant_template (see the 'qwen3' builtin)."
+            )
+        super().__post_init__()
 
 
 class HFTemplate(Template):
@@ -651,6 +858,7 @@ class HFTemplate(Template):
         tools=None,
         skills=None,
         add_generation_prompt: bool = False,
+        train_on_last_turn_only: bool = False,
         **kwargs,
     ) -> Tuple[str, List[str], List[bool]]:
         """Render messages using HF tokenizer's chat template.
@@ -664,9 +872,12 @@ class HFTemplate(Template):
             elements: The list of string *elements* that compose the prompt
             mask_flags: The list of mask flags for the elements
         """
-        return self._renderer.render(
+        prompt, elements, mask_flags, element_token_ids = self._renderer.render(
             messages, tools=tools, add_generation_prompt=add_generation_prompt, **kwargs
         )
+        if train_on_last_turn_only:
+            _train_on_last_turn_only(mask_flags)
+        return prompt, elements, mask_flags, element_token_ids
 
     def supports_vision(self) -> bool:
         """Whether the underlying model is a vision-language model, read from its config.
@@ -687,6 +898,8 @@ class HFTemplate(Template):
         skills=None,
         add_generation_prompt=False,
         processor=None,
+        train_on_last_turn_only: bool = False,
+        on_prefill_mismatch: str = "raise",
         **kwargs,
     ) -> Dict[str, Any]:
         """Encode messages by reusing render() to get elements and mask_flags, then tokenizing.
@@ -703,6 +916,9 @@ class HFTemplate(Template):
             tools: The list of tools
             add_generation_prompt: Whether to add the generation prefix
             processor: Not used for HF templates (kept for compatibility)
+            train_on_last_turn_only: Train on the last assistant turn only.
+            on_prefill_mismatch: Accepted for a uniform signature; the prefill
+                check needs a reasoning policy, which HF templates do not have.
             **kwargs: Additional keyword arguments for render()
 
         Returns:
@@ -714,7 +930,11 @@ class HFTemplate(Template):
         # Reuse render() to get elements, mask_flags and per-element generated
         # ids (same pattern as base Template)
         prompt, elements, mask_flags, element_token_ids = self.render(
-            messages, tools=tools, add_generation_prompt=add_generation_prompt, **kwargs
+            messages,
+            tools=tools,
+            add_generation_prompt=add_generation_prompt,
+            train_on_last_turn_only=train_on_last_turn_only,
+            **kwargs,
         )
 
         input_ids = []

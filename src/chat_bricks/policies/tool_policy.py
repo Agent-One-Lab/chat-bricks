@@ -82,6 +82,7 @@ class JsonFormatter(ToolFormatter):
         joiner: str = "\n",
         format_as_list: bool = False,
         content_processor: ToolContentProcessor = None,
+        ensure_ascii: bool = True,
     ):
         """Create a new JsonFormatter.
 
@@ -94,7 +95,10 @@ class JsonFormatter(ToolFormatter):
                 model expects a single JSON array instead of multiple individual objects.
             content_processor: Optional callable applied to each individual tool dictionary
                 before serialisation. Defaults to the identity function.
+            ensure_ascii: Passed to ``json.dumps``. ``False`` writes non-ASCII
+                characters as they are instead of ``\\uXXXX`` escapes.
         """
+        self.ensure_ascii = ensure_ascii
         self.indent = indent
         self.separators = separators
         self.joiner = joiner
@@ -126,12 +130,17 @@ class JsonFormatter(ToolFormatter):
                 indent=self.indent,
                 separators=self.separators,
                 sort_keys=sort_keys,
+                ensure_ascii=self.ensure_ascii,
             )
 
         # Default behaviour: dump each tool individually then concatenate.
         return self.joiner.join(
             json.dumps(
-                t, indent=self.indent, separators=self.separators, sort_keys=sort_keys
+                t,
+                indent=self.indent,
+                separators=self.separators,
+                sort_keys=sort_keys,
+                ensure_ascii=self.ensure_ascii,
             )
             for t in tools
         )
@@ -255,9 +264,13 @@ class JsonQwenFormatter(JsonFormatter):
     JSON formatter for Qwen models.
     """
 
-    def __init__(self):
+    def __init__(self, ensure_ascii: bool = True):
         super().__init__(
-            indent=None, separators=None, format_as_list=False, content_processor=None
+            indent=None,
+            separators=None,
+            format_as_list=False,
+            content_processor=None,
+            ensure_ascii=ensure_ascii,
         )
 
     # No special behaviour – inherits .jinja from JsonFormatter
@@ -302,15 +315,19 @@ class ToolPolicy:
         default_factory=lambda: JsonQwenFormatter()
     )
 
-    def format_tools(self, tools: List[Dict]) -> str:
+    def format_tools(self, tools: List[Dict], formatter: ToolFormatter = None) -> str:
         """
         Convert `tools` into ready-to-inject text according to the chosen formatter.
+
+        ``formatter`` overrides ``self.formatter``; the renderer passes it when
+        the policy's formatter is a ``By`` that it has resolved for the current
+        template arguments.
         """
         if self.content_processor is not None:
             processed_tools = [self.content_processor(t) for t in tools]
         else:
             processed_tools = tools
-        return self.formatter.format(processed_tools)
+        return (formatter or self.formatter).format(processed_tools)
 
 
 class KimiK2ToolCallContentProcessor(ToolContentProcessor):

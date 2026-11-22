@@ -4,9 +4,11 @@ import logging
 from typing import TYPE_CHECKING, Dict, List, Tuple, Union
 
 from ..constants import Role, ToolPlacement
+from ..policies.arguments import resolve_by
+from ..policies.reasoning_policy import DROPPED, OFF, SHOWN, Drop
 
 if TYPE_CHECKING:
-    from .templates import HFTemplate, Qwen3Template, Template
+    from .templates import HFTemplate, Template
 
 logger = logging.getLogger(__name__)
 
@@ -19,10 +21,32 @@ _ASSISTANT_GLUE_CACHE: Dict = {}
 
 
 class Renderer:
-    def __init__(self, template: "Template"):
+    def __init__(self, template: "Template", arguments: Dict = None):
         self.template = template
+        # Resolved template arguments (validated, defaults filled in).
+        self.arguments = (
+            arguments if arguments is not None else template.resolve_arguments({})
+        )
+        # Explicit (prefix, content, suffix) splits of assistant elements, keyed
+        # by element index. Filled for templates with a reasoning policy, whose
+        # masked prefix differs from turn to turn; other templates split by string.
+        self._splits: Dict[int, Tuple[str, str, str]] = {}
+        # Per-render context for the reasoning policy.
+        # One entry per assistant turn, in order: None when the turn's masked
+        # prefix is the generation prompt the arguments imply, else a dict
+        # describing the mismatch (see Template._prefill_mismatches).
+        self._turn_checks: List = []
+        self._tools = None
+        self._has_tools = False
+        self._boundary_idx = -1
 
-    def _render_tool_calls(self, tool_calls: List[Dict]) -> str:
+    def _render_tool_calls(self, tool_calls: List[Dict], has_content: bool = False) -> str:
+        policy = resolve_by(self.template.tool_call_policy, self.arguments)
+        if policy is not None:
+            return policy.render(tool_calls, tools=self._tools, has_content=has_content)
+
+        # Legacy fields: tool_calls_template / single_tool_call_template and an
+        # optional per-call content processor.
         full_tool_calls_str = []
         for tool_call in tool_calls:
             if self.template.tool_policy.tool_call_content_processor is not None:
@@ -103,11 +127,18 @@ class Renderer:
         tool calls or observations, we will have to know previous or later messages to insert them correctly. This is not we want for our
         Template class.
         """
+        result_policy = resolve_by(self.template.tool_result_policy, self.arguments)
+        if result_policy is not None:
+            return self._preprocess_messages_with_policy(messages, result_policy)
+
         preprocessed_messages = []
         tool_observations_str = []
         for i, message in enumerate(messages):
             if message["role"] == "assistant" and "tool_calls" in message:
-                tool_calls_str = self._render_tool_calls(message["tool_calls"])
+                tool_calls_str = self._render_tool_calls(
+                    message["tool_calls"],
+                    has_content=bool(self._content_text(message.get("content"))),
+                )
                 message["tool_calls_str"] = tool_calls_str
                 # Tool-call turns commonly omit ``content`` entirely (OpenAI
                 # shape) or set it to ``None``; normalize both to "".
@@ -127,6 +158,98 @@ class Renderer:
                 preprocessed_messages.append(message)
 
         return preprocessed_messages
+
+    def _preprocess_messages_with_policy(self, messages: List[Dict], policy) -> List[Dict]:
+        """Render tool calls and group tool results as the tool-result policy says.
+
+        Each group of tool messages becomes one already-rendered ``tool`` work
+        message: consecutive results merged (if the policy merges), sorted by call
+        order (if it asks for that), and optionally joined by the user message
+        that follows them.
+        """
+        preprocessed = []
+        call_ids: List[str] = []
+        i = 0
+        while i < len(messages):
+            message = messages[i]
+            role = message["role"]
+            if role == "assistant" and message.get("tool_calls"):
+                message["tool_calls_str"] = self._render_tool_calls(
+                    message["tool_calls"],
+                    has_content=bool(self._content_text(message.get("content"))),
+                )
+                if message.get("content") is None:
+                    message["content"] = ""
+                call_ids = [
+                    call.get("id") or call.get("function", {}).get("id", "")
+                    for call in message["tool_calls"]
+                ]
+                preprocessed.append(message)
+                i += 1
+            elif role == "tool":
+                group = [message]
+                j = i + 1
+                if policy.merge:
+                    while j < len(messages) and messages[j]["role"] == "tool":
+                        group.append(messages[j])
+                        j += 1
+                group = policy.sort(group, call_ids)
+                following_user_text = None
+                if (
+                    policy.merge_following_user
+                    and j < len(messages)
+                    and messages[j]["role"] == "user"
+                ):
+                    following_user_text = self._content_text(messages[j].get("content"))
+                    j += 1
+                contents = [
+                    self._tool_result_text(m.get("content"), policy.content_separator)
+                    for m in group
+                ]
+                preprocessed.append(
+                    {
+                        "role": "tool",
+                        "content": policy.render(contents, following_user_text),
+                        "rendered": True,
+                    }
+                )
+                i = j
+            else:
+                preprocessed.append(message)
+                i += 1
+        return preprocessed
+
+    def _vision_placeholder(self, item_type: str) -> str:
+        token = self.template.video_token if item_type == "video" else self.template.image_token
+        return (self.template.vision_start or "") + (token or "") + (self.template.vision_end or "")
+
+    def _content_text(self, content) -> str:
+        """Flatten message content (string, None, or typed parts) to text."""
+        if content is None:
+            return ""
+        if isinstance(content, str):
+            return content
+        text = ""
+        for item in content:
+            if item["type"] == "text":
+                text += item["text"]
+            elif item["type"] in ("image", "image_url", "video"):
+                text += self._vision_placeholder(item["type"])
+            else:
+                raise ValueError(f"Invalid message type: {item['type']}")
+        return text
+
+    def _tool_result_text(self, content, separator: str = "") -> str:
+        if isinstance(content, list) and separator:
+            return separator.join(self._content_text([item]) for item in content)
+        return self._content_text(content)
+
+    def _message_tools_block(self, message: Dict):
+        """The tool catalogue attached to one message (``message["tools"]``),
+        rendered as the system-side block, or None."""
+        if not message.get("tools"):
+            return None
+        return self._wrap_tools_block(self._format_tools_raw(message["tools"]))
 
     def render(
         self,
@@ -162,7 +285,12 @@ class Renderer:
         """
 
         # Step 1 – decide tool placement & clone messages
+        self._tools = tools or next(
+            (m["tools"] for m in messages if m.get("tools")), None
+        )
+        self._has_tools = bool(self._tools)
         work_messages = self._preprocess_messages(messages)
+        self._boundary_idx = self._find_history_boundary(work_messages)
         logger.debug(f"[Template] work_messages: {work_messages}")
         work_messages, tools_raw, tools_block, insert_tools_idx = self._insert_tools(
             work_messages, tools
@@ -227,14 +355,16 @@ class Renderer:
         When ``single_tool_template`` is set, wrap each tool individually and join;
         otherwise let the ``ToolPolicy.formatter`` produce the whole list in one shot.
         """
+        policy = self.template.tool_policy
+        formatter = resolve_by(policy.formatter, self.arguments)
         single = self.template.single_tool_template
         if single:
             items = []
             for tool in tools:
-                formatted = self.template.tool_policy.format_tools([tool])
+                formatted = policy.format_tools([tool], formatter)
                 items.append(single.format(tool=formatted))
             return "".join(items)
-        return self.template.tool_policy.format_tools(tools)
+        return policy.format_tools(tools, formatter)
 
     def _wrap_tools_block(self, tools_raw: str) -> str:
         """Wrap the raw tool catalogue via ``tools_template`` for system-side placement.
@@ -243,7 +373,7 @@ class Renderer:
         """
         if not self.template.tools_template:
             return tools_raw
-        return self.template.tools_template.format(tools=tools_raw)
+        return self.template.tools_template.format(tools=tools_raw, **self._slots())
 
     def _format_skills(self, skills) -> str:
         """Render the skill catalogue string that fills the ``{skills}`` placeholder.
@@ -289,7 +419,7 @@ class Renderer:
 
         # Global prefix comes first (rarely used but must respect ordering)
         if self.template.global_policy and self.template.global_policy.prefix:
-            elements.append(self.template.global_policy.prefix)
+            elements.append(self._fill_slots(self.template.global_policy.prefix))
             roles.append(Role.SYSTEM)
             element_token_ids.append(None)
 
@@ -301,8 +431,15 @@ class Renderer:
             # --------------------------------------------------------------
             if i == 0 and current_role == Role.SYSTEM:
                 if self.template.system_policy.use_system:
+                    # Tools attached to the system message itself stand in when
+                    # none were passed for the whole conversation.
+                    system_tools = (
+                        tools_block
+                        if tools_block is not None
+                        else self._message_tools_block(message)
+                    )
                     system_message = self._encode_system_message(
-                        message["content"], tools=tools_block, skills=skills_str
+                        message["content"], tools=system_tools, skills=skills_str
                     )
                     elements.append(system_message)
                     roles.append(Role.SYSTEM)
@@ -323,7 +460,34 @@ class Renderer:
             # --------------------------------------------------------------
             # Encode regular conversation turns
             # --------------------------------------------------------------
-            if current_role == Role.USER:
+            if self._is_dropped_message(i, message):
+                continue
+
+            if current_role == Role.SYSTEM:
+                # A system message after the first message.
+                brick = self.template.system_policy.mid_conversation_template
+                if brick is None:
+                    raise ValueError(
+                        f"Template '{self.template.name}' only accepts a system "
+                        f"message at the start of the conversation (message {i})."
+                    )
+                elements.append(
+                    brick.format(content=self._content_text(message.get("content")))
+                )
+                roles.append(Role.SYSTEM)
+                element_token_ids.append(None)
+
+            elif current_role == Role.EXTRA:
+                elements.append(
+                    self.template.extra_roles[message["role"]].format(
+                        content=self._content_text(message.get("content")),
+                        tools=self._message_tools_block(message) or "",
+                    )
+                )
+                roles.append(Role.EXTRA)
+                element_token_ids.append(None)
+
+            elif current_role == Role.USER:
                 if i == insert_tools_idx:
                     user_message = self._encode_user_message_with_tools(
                         message["content"], tools=tools_raw
@@ -335,20 +499,50 @@ class Renderer:
                 element_token_ids.append(None)
 
             elif current_role == Role.ASSISTANT:
-                assistant_message = self._encode_assistant_message(
-                    content=message["content"],
-                    tool_calls_str=message["tool_calls_str"]
-                    if "tool_calls_str" in message
-                    else None,
-                )
+                tool_calls_str = message.get("tool_calls_str")
+                token_ids = message.get("token_ids")
+                if self.template.reasoning is not None:
+                    reasoning = self.template.reasoning
+                    history_dropped = i < self._boundary_idx and reasoning.drops_history(
+                        self.arguments, self._has_tools
+                    )
+                    if history_dropped:
+                        # The turn is rewritten without its reasoning, so ids
+                        # sampled with it no longer match; encode it from text.
+                        token_ids = None
+                    parts = self._message_parts(message)
+                    state = reasoning.state(
+                        self.arguments,
+                        before_boundary=i < self._boundary_idx,
+                        has_tools=self._has_tools,
+                        has_reasoning=bool(parts[0]),
+                        is_last=i == len(work_messages) - 1,
+                    )
+                    assistant_message, split = self._encode_assistant_with_reasoning(
+                        message, state, tool_calls_str, parts, spliced=token_ids is not None
+                    )
+                    self._splits[len(elements)] = split
+                    self._turn_checks.append(
+                        self._check_prefill(i, state, parts, split, token_ids is not None)
+                    )
+                else:
+                    assistant_message = self._encode_assistant_message(
+                        content=message["content"],
+                        tool_calls_str=tool_calls_str,
+                    )
+                    self._turn_checks.append(None)
                 elements.append(assistant_message)
                 roles.append(Role.ASSISTANT)
                 # Carry the generated ids (if any) so _postprocess_elements can
                 # attach them to the assistant *content* sub-element after split.
-                element_token_ids.append(message.get("token_ids"))
+                element_token_ids.append(token_ids)
 
             elif current_role == Role.TOOL:
-                tool_message = self._encode_tool_message(message["content"])
+                if message.get("rendered"):
+                    # Already written out by the tool-result policy.
+                    tool_message = message["content"]
+                else:
+                    tool_message = self._encode_tool_message(message["content"])
                 elements.append(tool_message)
                 roles.append(Role.TOOL)
                 element_token_ids.append(None)
@@ -374,6 +568,8 @@ class Renderer:
             return Role.ASSISTANT
         elif role == "tool":
             return Role.TOOL
+        elif role in (self.template.extra_roles or {}):
+            return Role.EXTRA
         else:
             raise ValueError(f"Invalid role: {role}")
 
@@ -445,10 +641,14 @@ class Renderer:
         ``str.format()`` silently ignores extra kwargs, so templates without those
         placeholders are fine.
         """
+        with_tools = self.template.system_policy.system_message_with_tools
+        if with_tools and tools and system_message:
+            system_message = with_tools.format(system_message=system_message)
         return (system_template or self.template.system_template).format(
             system_message=system_message,
             tools=tools if tools is not None else "",
             skills=skills,
+            **self._slots(),
         )
 
     def _encode_user_message_with_tools(self, content, tools: str) -> str:
@@ -509,6 +709,176 @@ class Renderer:
         user_message = self.template.user_template.format(content=text)
         return user_message
 
+    # ------------------------------------------------------------------
+    # Reasoning policy support
+    # ------------------------------------------------------------------
+    def _slots(self) -> Dict[str, str]:
+        """Argument-driven placeholders and their current text. A slot's value
+        depends only on template arguments, never on message content."""
+        slots = {}
+        if self.template.reasoning is not None:
+            # From the reasoning policy's Effort(text=...).
+            slots["effort_text"] = self.template.reasoning.effort_text(self.arguments)
+        tool_call_policy = resolve_by(self.template.tool_call_policy, self.arguments)
+        if tool_call_policy is not None:
+            # How to write a call in the format currently selected.
+            slots["call_instructions"] = tool_call_policy.instructions
+        return slots
+
+    def _fill_slots(self, text: str) -> str:
+        for name, value in self._slots().items():
+            text = text.replace("{" + name + "}", value)
+        return text
+
+    def _is_dropped_message(self, index: int, message: Dict) -> bool:
+        """Whether a whole message is removed as dropped history (a ``Drop``
+        policy may name roles that go along with the earlier reasoning)."""
+        reasoning = self.template.reasoning
+        return (
+            reasoning is not None
+            and isinstance(reasoning.history, Drop)
+            and message.get("role") in reasoning.history.also_drop_roles
+            and index < self._boundary_idx
+            and reasoning.drops_history(self.arguments, self._has_tools)
+        )
+
+    def _find_history_boundary(self, work_messages: List[Dict]) -> int:
+        """Index of the last message that starts the current turn (normally the
+        last user message). Assistant turns before it are "earlier turns" for a
+        ``Drop`` history policy. -1 when there is no such policy or message."""
+        reasoning = self.template.reasoning
+        if reasoning is None or not isinstance(reasoning.history, Drop):
+            return -1
+        for idx in range(len(work_messages) - 1, -1, -1):
+            if work_messages[idx].get("role") in reasoning.history.boundary_roles:
+                return idx
+        return -1
+
+    def _message_parts(self, message: Dict) -> Tuple[str, object, str]:
+        """A message's ``(reasoning, recorded effort level, content text)``.
+
+        ``reasoning_content`` is the canonical field and ``reasoning`` its common
+        alias. Templates may add native fields that also record the effort level
+        (``Aliases.message_effort``); the canonical field wins when both exist.
+        Without any field, reasoning written inline in the content is taken out
+        of it when the policy names ``inline_tags``.
+        """
+        level = message.get("reasoning_effort")
+        content = self._content_text(message.get("content"))
+        for field in ("reasoning_content", "reasoning"):
+            if isinstance(message.get(field), str):
+                return message[field], level, content
+        aliases = self.template.aliases
+        if aliases is not None:
+            for field, field_level in aliases.message_effort.items():
+                if isinstance(message.get(field), str):
+                    return message[field], field_level, content
+        inline, content = self.template.reasoning.split_inline(content)
+        return inline or "", level, content
+
+    def _assistant_head(self) -> str:
+        """The assistant brick's text before ``{think_block}`` (the role header)."""
+        return self.template.assistant_template.split("{think_block}")[0]
+
+    def _encode_assistant_with_reasoning(
+        self,
+        message: Dict,
+        state: str,
+        tool_calls_str: str = None,
+        parts: Tuple[str, object, str] = None,
+        spliced: bool = False,
+    ) -> Tuple[str, Tuple[str, str, str]]:
+        """Encode an assistant turn under the reasoning policy.
+
+        Returns the full text and its ``(prefix, content, suffix)`` split, where
+        ``prefix`` is the masked part: the role header plus whatever prefill the
+        model would have been handed for a turn in this ``state``.
+        """
+        reasoning = self.template.reasoning
+        text, recorded_level, content = parts or self._message_parts(message)
+        level = reasoning.message_level(recorded_level)
+        if state == SHOWN:
+            think_block = reasoning.block(text.strip(reasoning.strip) if reasoning.strip else text, level)
+            prefill = reasoning.prefill_on(level)
+        elif state == DROPPED:
+            think_block = prefill = reasoning.leaves()
+        else:
+            assert state == OFF
+            think_block = prefill = reasoning.off
+        if state != DROPPED and reasoning.strip:
+            content = content.lstrip(reasoning.strip)
+        if self.template.assistant_policy.content_processor is not None:
+            content = self.template.assistant_policy.content_processor(content)
+
+        if message.get("tool_calls") and self.template.tool_call_policy is not None:
+            # Re-render now that the turn's final content is known (some formats
+            # separate the calls from the content only when there is content).
+            tool_calls_str = self._render_tool_calls(
+                message["tool_calls"], has_content=bool(content)
+            )
+
+        assistant_message = self.template.assistant_template.format(
+            think_block=think_block,
+            content=content,
+            tool_calls=tool_calls_str if tool_calls_str else "",
+        )
+        head = self._assistant_head()
+        trained, suffix = self._split_at_stop_word(assistant_message[len(head + prefill):])
+        if spliced:
+            # Sampled ids continue the prompt the model was actually given, which
+            # the arguments decide (not how the stored message happens to look).
+            prefill = (
+                reasoning.prefill_on(level)
+                if self.arguments["enable_thinking"]
+                else reasoning.off
+            )
+        return assistant_message, (head + prefill, trained, suffix)
+
+    def _check_prefill(self, index, state, parts, split, spliced: bool):
+        """Compare a turn's masked prefill with the one the arguments imply.
+
+        Only turns written with their own think block (or the ``off`` form) are
+        compared. A turn whose think block the template leaves out of history is
+        skipped: that rewrite is the template's own behaviour, not something a
+        different argument would fix. Spliced turns are prefixed by the
+        generation prompt by construction.
+        """
+        if spliced or state == DROPPED:
+            return None
+        reasoning = self.template.reasoning
+        level = reasoning.message_level(parts[1])
+        expected = (
+            reasoning.prefill_on(level)
+            if self.arguments["enable_thinking"]
+            else reasoning.off
+        )
+        actual = split[0][len(self._assistant_head()):]
+        if expected == actual:
+            return None
+        return dict(
+            message_index=index,
+            has_reasoning=state == SHOWN,
+            enable_thinking=self.arguments["enable_thinking"],
+            expected=expected,
+            actual=actual,
+        )
+
+    def _split_at_stop_word(self, content_suffix: str) -> Tuple[str, str]:
+        """Split text that follows an assistant prefix into the trained content
+        (through the first stop word) and the masked remainder."""
+        for stop_word in self.template.stop_words:
+            if stop_word in content_suffix:
+                end = content_suffix.index(stop_word) + len(stop_word)
+                return content_suffix[:end], content_suffix[end:]
+        return content_suffix, ""
+
+    def _split_element(self, index: int, element: str) -> Tuple[str, str, str]:
+        """(prefix, content, suffix) of the assistant element at ``index``."""
+        split = getattr(self, "_splits", {}).get(index)
+        if split is not None:
+            return split
+        return self._split_assistant_message(element)
+
     def _encode_assistant_message(self, content, tool_calls_str=None) -> str:
         if isinstance(content, str):
             text = content
@@ -548,6 +918,19 @@ class Renderer:
         return tool_message
 
     def _encode_generation_prompt(self) -> str:
+        if self.template.reasoning is not None:
+            # Role header + the prefill chosen by the arguments (thinking on/off,
+            # effort). ``{think_prefill}`` marks where it goes in an explicit
+            # generation prompt; without one it follows the role header.
+            prefill = self.template.reasoning.generation_prefill(self.arguments)
+            if self.template.generation_prompt:
+                generation_prompt = self.template.generation_prompt.replace(
+                    "{think_prefill}", prefill
+                )
+            else:
+                generation_prompt = self._assistant_head() + prefill
+            return generation_prompt, generation_prompt
+
         # Use generation prompt if it is set
         if "{content}" in self.template.assistant_template:
             prefix = self.template.assistant_template.split("{content}")[0]
@@ -596,10 +979,12 @@ class Renderer:
         # an instance attribute would be re-probed every conversation. Key a
         # module-level cache by the fields that determine the glue instead, so
         # every copy (and every render) shares one probe.
+        reasoning = self.template.reasoning
         key = (
             self.template.name,
             self.template.assistant_template,
             tuple(self.template.stop_words or ()),
+            reasoning.think_block if reasoning is not None else None,
         )
         cached = _ASSISTANT_GLUE_CACHE.get(key)
         if cached is not None:
@@ -607,8 +992,13 @@ class Renderer:
         sentinel = "chatbricks_content_sentinel"
         leading, trailing = "", ""
         try:
-            asst = self._encode_assistant_message(sentinel)
-            _prefix, content, _suffix = self._split_assistant_message(asst)
+            if reasoning is not None:
+                _asst, (_prefix, content, _suffix) = self._encode_assistant_with_reasoning(
+                    {"content": sentinel}, SHOWN
+                )
+            else:
+                asst = self._encode_assistant_message(sentinel)
+                _prefix, content, _suffix = self._split_assistant_message(asst)
             idx = content.find(sentinel)
             if idx != -1:
                 leading = content[:idx]
@@ -633,6 +1023,9 @@ class Renderer:
         content slot). Renderers whose ``_split_assistant_message`` already returns a
         generation-aware prefix override this to keep it.
         """
+        if self.template.reasoning is not None:
+            # The per-turn prefix already is the prompt this turn was sampled from.
+            return split_prefix
         generation_prompt, _prefix = self._encode_generation_prompt()
         return generation_prompt
 
@@ -675,7 +1068,7 @@ class Renderer:
                 if prev_mask_flag == mask_flag:
                     # Both previous and current elements are assistant messages
                     if not mask_flag:
-                        prefix, content, suffix = self._split_assistant_message(element)
+                        prefix, content, suffix = self._split_element(i, element)
                         _ids = element_token_ids[i]
                         if _ids is not None:
                             # Spliced turn: the sampled ids continue the generation
@@ -700,7 +1093,7 @@ class Renderer:
                 else:
                     # Previous element is not assistant message, but the current one is
                     if not mask_flag:
-                        prefix, content, suffix = self._split_assistant_message(element)
+                        prefix, content, suffix = self._split_element(i, element)
                         _ids = element_token_ids[i]
                         if _ids is not None:
                             prefix = self._spliced_prefix(prefix)  # see above
@@ -726,274 +1119,6 @@ class Renderer:
             merged_mask_flags.append(prev_mask_flag)
             merged_element_token_ids.append(None)
         return merged_elements, merged_mask_flags, merged_element_token_ids
-
-
-class Qwen3Renderer(Renderer):
-    def __init__(self, template: "Qwen3Template"):
-        super().__init__(template)
-
-    def _encode_assistant_message(self, content, tool_calls_str=None) -> str:
-        if isinstance(content, str):
-            text = content
-        else:
-            assert len(content) == 1, "Assistant message must be a single message"
-            text = content[0]["text"]
-        return super()._encode_assistant_message(text, tool_calls_str)
-
-    def render(
-        self,
-        messages: List[Dict],
-        tools=None,
-        skills=None,
-        add_generation_prompt: bool = False,
-        enable_thinking: bool = False,
-    ) -> str:
-        """Render the Qwen3 template with special thinking logic.
-
-        Args:
-            messages: The list of messages
-            tools: The list of tools
-            skills: Optional list of skill objects/dicts.
-            add_generation_prompt: Whether to add the generation prefix
-            enable_thinking: Whether to enable thinking mode
-
-        Returns:
-            prompt: The final prompt string
-            elements: The list of string *elements* that compose the prompt
-            roles: The corresponding list of *roles* (used by downstream post-processing)
-        """
-
-        # Step 1 – decide tool placement & clone messages
-        work_messages = self._preprocess_messages(messages)
-        logger.debug(f"[Qwen3Template] work_messages: {work_messages}")
-        work_messages, tools_raw, tools_block, insert_tools_idx = self._insert_tools(
-            work_messages, tools
-        )
-        skills_str = self._format_skills(skills)
-
-        # Step 2 – clean think content from all assistant messages except the last one
-        work_messages = self._clean_think_content(work_messages)
-
-        # Step 2.5 – reformat think content in the last assistant message if it exists
-        if work_messages and work_messages[-1].get("role") == "assistant":
-            work_messages = self._reformat_last_assistant_think_content(work_messages)
-
-        # Step 3 – encode each conversation turn to text tokens
-        elements, roles, element_token_ids = self._encode_turns(work_messages, tools_raw, tools_block, skills_str, insert_tools_idx)
-
-        # Step 4 – handle special generation prompt logic for Qwen3
-        if add_generation_prompt:
-            self._maybe_add_generation_prompt_qwen3(
-                elements, roles, enable_thinking, work_messages
-            )
-        elif work_messages and work_messages[-1].get("role") == "assistant":
-            # Add empty think tokens to the last assistant message if it doesn't already have think tags
-            self._add_empty_think_to_last_assistant(elements, roles, work_messages)
-        # The helpers above may append/rewrite elements; keep the parallel
-        # token-ids list aligned (appended glue carries no generated ids).
-        element_token_ids += [None] * (len(elements) - len(element_token_ids))
-
-        # Concatenate the prompt
-        prompt = "".join(elements)
-        elements, mask_flags, element_token_ids = self._postprocess_elements(
-            elements, roles, element_token_ids
-        )
-        return prompt, elements, mask_flags, element_token_ids
-
-    def _clean_think_content(self, messages: List[Dict]) -> List[Dict]:
-        """Remove all think content (<think>...</think>) from assistant messages and reformat existing think content."""
-        cleaned_messages = []
-        for i, message in enumerate(messages):
-            if message.get("role") == "assistant" and i != len(messages) - 1:
-                cleaned_message = message.copy()
-                content = message["content"]
-
-                if isinstance(content, str):
-                    # Remove think content from string
-                    cleaned_content = self._remove_think_tags(content)
-                elif isinstance(content, list):
-                    # Handle list content format
-                    cleaned_content = []
-                    for item in content:
-                        if item["type"] == "text":
-                            cleaned_text = self._remove_think_tags(item["text"])
-                            cleaned_content.append(
-                                {"type": "text", "text": cleaned_text}
-                            )
-                        else:
-                            cleaned_content.append(item)
-                elif content is None:
-                    cleaned_content = ""
-                else:
-                    raise ValueError(f"Invalid content type: {type(content)}")
-
-                cleaned_message["content"] = cleaned_content
-                # This turn's content was rewritten (think stripped), so the
-                # generated token_ids no longer correspond to what will be
-                # rendered. Drop them: the turn must be text-encoded from the
-                # rewritten content, not spliced verbatim.
-                cleaned_message.pop("token_ids", None)
-                cleaned_messages.append(cleaned_message)
-            else:
-                cleaned_messages.append(message)
-
-        return cleaned_messages
-
-    def _remove_think_tags(self, text: str) -> str:
-        """Remove <think>...</think> tags from text."""
-        import re
-
-        # Remove <think>...</think> tags and their content
-        pattern = r"<think>.*?</think>"
-        return re.sub(pattern, "", text, flags=re.DOTALL)
-
-    def _has_think_tags(self, text: str) -> bool:
-        """Check if text contains <think> and </think> tags."""
-        return "<think>" in text and "</think>" in text
-
-    def _reformat_think_content(self, text: str) -> str:
-        """Reformat think content to ensure each think token ends with two newlines."""
-        import re
-
-        def replace_think_content(match):
-            think_content = match.group(1)
-            # Ensure the think content ends with exactly two newlines
-            think_content = think_content.rstrip("\n")
-            return f"<think>\n{think_content}\n</think>\n\n"
-
-        # Find and replace think tags, ensuring proper formatting
-        pattern = r"<think>(.*?)</think>"
-        return re.sub(pattern, replace_think_content, text, flags=re.DOTALL)
-
-    def _reformat_last_assistant_think_content(
-        self, messages: List[Dict]
-    ) -> List[Dict]:
-        """Reformat think content in the last assistant message."""
-        if not messages or messages[-1].get("role") != "assistant":
-            return messages
-
-        messages = messages.copy()
-        last_message = messages[-1].copy()
-        content = last_message["content"]
-
-        if isinstance(content, str):
-            # Reformat think content in string
-            last_message["content"] = self._reformat_think_content(content)
-        else:
-            # Handle list content format
-            reformed_content = []
-            for item in content:
-                if item["type"] == "text":
-                    reformed_text = self._reformat_think_content(item["text"])
-                    reformed_content.append({"type": "text", "text": reformed_text})
-                else:
-                    reformed_content.append(item)
-            last_message["content"] = reformed_content
-
-        messages[-1] = last_message
-        return messages
-
-    def _maybe_add_generation_prompt_qwen3(
-        self,
-        elements: List[str],
-        roles: List[Role],
-        enable_thinking: bool,
-        work_messages: List[Dict],
-    ):
-        """Append the generation prefix with special Qwen3 thinking logic."""
-        if enable_thinking:
-            # Use standard generation prompt
-            generation_prefix, prefix = self._encode_generation_prompt()
-            elements.append(generation_prefix)
-            roles.append(Role.ASSISTANT_PREFIX)
-        else:
-            # Check if the last message has think tags
-            has_existing_think = False
-            if work_messages and work_messages[-1].get("role") == "assistant":
-                content = work_messages[-1]["content"]
-                if isinstance(content, str):
-                    has_existing_think = self._has_think_tags(content)
-                elif isinstance(content, list):
-                    for item in content:
-                        if item.get("type") == "text" and self._has_think_tags(
-                            item["text"]
-                        ):
-                            has_existing_think = True
-                            break
-
-            generation_prefix, prefix = self._encode_generation_prompt()
-            if has_existing_think:
-                # Don't add empty think tokens if think tags already exist
-                elements.append(generation_prefix)
-            else:
-                # Add empty think tokens after the generation prefix
-                elements.append(generation_prefix + "<think>\n\n</think>\n\n")
-            roles.append(Role.ASSISTANT_PREFIX)
-
-    def _add_empty_think_to_last_assistant(
-        self, elements: List[str], roles: List[Role], work_messages: List[Dict]
-    ):
-        """Add empty think tokens to the last assistant message if it doesn't already have think tags."""
-        if not elements or not roles or not work_messages:
-            return
-
-        # Check if the last message has think tags
-        has_existing_think = False
-        if work_messages[-1].get("role") == "assistant":
-            content = work_messages[-1]["content"]
-            if isinstance(content, str):
-                has_existing_think = self._has_think_tags(content)
-            elif isinstance(content, list):
-                for item in content:
-                    if item.get("type") == "text" and self._has_think_tags(
-                        item["text"]
-                    ):
-                        has_existing_think = True
-                        break
-
-        # Only add empty think tokens if no existing think tags
-        if not has_existing_think:
-            generation_prefix, prefix = self._encode_generation_prompt()
-
-            # Find the last assistant element
-            for i in range(len(elements) - 1, -1, -1):
-                if roles[i] == Role.ASSISTANT:
-                    # Add empty think tokens at the start of the assistant message
-                    elements[i] = (
-                        generation_prefix
-                        + "<think>\n\n</think>\n\n"
-                        + elements[i][len(generation_prefix) :]
-                    )
-                    break
-
-    def _spliced_prefix(self, split_prefix: str) -> str:
-        # ``_split_assistant_message`` below already returns the generation prefix
-        # (plus the empty-think block for a thinking-off turn), i.e. exactly what the
-        # model was given before sampling.
-        return split_prefix
-
-    def _split_assistant_message(self, assistant_message: str) -> List[str]:
-        # Split the assistant message into generation prefix, content, and generation suffix
-        generation_prefix, prefix = self._encode_generation_prompt()
-        assert assistant_message.startswith(prefix), (
-            f"Assistant message {assistant_message} does not start with {prefix}"
-        )
-
-        # We need to detect whether the assistant message starts with empty think tokens
-        # If so, we need to set empty think tokens as non-assistant message
-        if assistant_message.startswith(generation_prefix + "<think>\n\n</think>\n\n"):
-            generation_prefix = generation_prefix + "<think>\n\n</think>\n\n"
-
-        content_suffix = assistant_message[len(generation_prefix) :]
-        content = content_suffix
-        suffix = ""
-        for stop_word in self.template.stop_words:
-            if stop_word in content_suffix:
-                stop_word_index = content_suffix.index(stop_word)
-                content = content_suffix[: stop_word_index + len(stop_word)]
-                suffix = content_suffix[stop_word_index + len(stop_word) :]
-                break
-        return generation_prefix, content, suffix
 
 
 class HFRenderer(Renderer):

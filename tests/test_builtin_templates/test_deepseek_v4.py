@@ -2,8 +2,9 @@
 
 DeepSeek-V4 (``deepseek-ai/DeepSeek-V4-Pro`` / ``-Flash``) ships a *Python*
 encoder (``encoding/encoding_dsv4.py``) instead of a Jinja ``chat_template``.
-chat-bricks models its **chat mode** (``thinking_mode="chat"``) structure, where
-the thinking block is closed immediately with ``</think>``.
+This file covers its **chat mode** (``enable_thinking=False``, natively
+``thinking_mode="chat"``), where the thinking block is closed immediately with
+``</think>``. Thinking mode is covered in ``test_deepseek_v4_thinking.py``.
 
 The ``GOLDEN_*`` strings below were produced by running that reference encoder in
 chat mode over the model's own ``encoding/tests`` fixtures (tools attached to the
@@ -138,13 +139,13 @@ SKILLS = [
 
 
 def test_basic_multi_turn_matches_reference():
-    prompt = Chat("deepseek-v4", BASIC_MESSAGES).prompt()
+    prompt = Chat("deepseek-v4", BASIC_MESSAGES).prompt(enable_thinking=False)
     assert prompt == GOLDEN_BASIC
 
 
 def test_tool_calling_matches_reference():
     """Full tool round-trip: catalogue, DSML invoke block, tool_result, answer."""
-    prompt = Chat("deepseek-v4", TOOL_MESSAGES, tools=TOOLS).prompt()
+    prompt = Chat("deepseek-v4", TOOL_MESSAGES, tools=TOOLS).prompt(enable_thinking=False)
     assert prompt == GOLDEN_TOOLS
 
 
@@ -152,7 +153,7 @@ def test_generation_prompt_closes_reasoning_block():
     prompt = Chat(
         "deepseek-v4",
         [{"role": "user", "content": "hi"}],
-    ).prompt(add_generation_prompt=True)
+    ).prompt(add_generation_prompt=True, enable_thinking=False)
     assert prompt.endswith("<｜Assistant｜></think>")
 
 
@@ -194,7 +195,7 @@ def test_parallel_tool_calls_joined_in_one_block():
             ],
         },
     ]
-    prompt = Chat("deepseek-v4", messages, tools=TOOLS).prompt()
+    prompt = Chat("deepseek-v4", messages, tools=TOOLS).prompt(enable_thinking=False)
     # Scope to the generated assistant turn — the ``## Tools`` documentation block
     # also contains literal ``<｜DSML｜tool_calls>`` examples.
     generated = prompt.rsplit("<｜Assistant｜></think>", 1)[1]

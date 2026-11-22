@@ -18,6 +18,7 @@ classifiers = [
 
 dependencies=[
     "transformers>=5.0",
+    "jinja2",
     "termcolor",
     "Pillow",
     "requests",

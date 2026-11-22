@@ -10,6 +10,13 @@ class SystemPolicy:
     use_system_without_system_message: bool = True  # When no system message is provided, use the system message even it is empty (will use the default one if provided)
     use_system_with_tools_provided: bool = True  # When tools are provided, use the system message with tools even no system message is provided
     content_processor: Callable[[str], str] = None
+    # How the system message is written when the tool catalogue shares the system
+    # block with it, e.g. "\n\n{system_message}" for a template that puts tools
+    # first and separates the two only when both exist. None: written as is.
+    system_message_with_tools: str = None
+    # Brick for a system message that is not the first message, with ``{content}``.
+    # None: a system message is only allowed at the start of the conversation.
+    mid_conversation_template: str = None
 
 
 class SystemContentProcessor(ABC):

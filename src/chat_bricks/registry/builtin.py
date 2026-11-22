@@ -1,11 +1,16 @@
 from ..constants import ToolPlacement
-from ..policies import (AssistantPolicy, DeepSeekV4ToolCallContentProcessor,
+from ..policies import (Aliases, Argument, AssistantPolicy, By, Drop, Effort,
                         GlobalPolicy, JsonCompactFormatter, JsonFormatter,
                         JsonFormatterNoBreakLine, JsonIndentedFormatter,
-                        KimiK2ToolCallContentProcessor, Llama32DateProcessor,
-                        Qwen25AssistantContentProcessor, SystemPolicy,
-                        ToolMainContentProcessor, ToolPolicy)
-from ..templates import Qwen3Template, Template
+                        JsonObject, JsonQwenFormatter, Keep,
+                        KimiK2ToolCallContentProcessor,
+                        Llama32DateProcessor, PerArgument,
+                        Qwen25AssistantContentProcessor, ReasoningPolicy,
+                        SystemPolicy, ToolCallPolicy, ToolMainContentProcessor,
+                        ToolPolicy, ToolResultPolicy)
+from ..policies.k2 import K2ArgumentType, K2ToolPresentation
+from ..policies.k2 import official_template as k2_official_template
+from ..templates import Template
 from . import register_template
 
 register_template(
@@ -126,14 +131,36 @@ register_template(
 )
 
 register_template(
-    Qwen3Template(
+    Template(
         name="qwen3",
         system_template="<|im_start|>system\n{system_message}{tools}<|im_end|>\n",
         tools_template="""# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{tools}\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{{"name": <function-name>, "arguments": <args-json-object>}}\n</tool_call>""",
         user_template="<|im_start|>user\n{content}<|im_end|>\n",
-        assistant_template="<|im_start|>assistant{content}{tool_calls}<|im_end|>\n",
-        generation_prompt="<|im_start|>assistant\n",
-        single_tool_call_template="\n<tool_call>\n{tool_call}\n</tool_call>",
+        assistant_template="<|im_start|>assistant\n{think_block}{content}{tool_calls}<|im_end|>\n",
+        generation_prompt="<|im_start|>assistant\n{think_prefill}",
+        # A turn's think block follows the message, not `enable_thinking`: a turn
+        # with reasoning (the `reasoning_content` field, or `<think>...</think>`
+        # inline in its content) gets its block, the last message gets an empty
+        # block when it has none, and turns before the last user message lose
+        # theirs. `enable_thinking=False` only prefills an empty block for the
+        # next generation; with thinking on the model opens the block itself.
+        reasoning=ReasoningPolicy(
+            think_block="<think>\n{reasoning_content}\n</think>\n\n",
+            off="<think>\n\n</think>\n\n",
+            prefill="",
+            history=Drop(),
+            turns_follow="message",
+            inline_tags=("<think>", "</think>"),
+            strip="\n",
+        ),
+        # Non-ASCII text in tool definitions is written as is, like `tojson`.
+        tool_policy=ToolPolicy(formatter=JsonQwenFormatter(ensure_ascii=False)),
+        tool_call_policy=ToolCallPolicy(
+            tool_call='<tool_call>\n{{"name": "{name}", "arguments": {arguments}}}\n</tool_call>',
+            separator="\n",
+            after_content="\n",
+            arguments=JsonObject(),
+        ),
         observations_template="<|im_start|>user{observations}<|im_end|>\n",
         single_observation_template="\n<tool_response>\n{observation}\n</tool_response>",
         stop_words=["<|im_end|>"],
@@ -142,9 +169,6 @@ register_template(
             content_processor=lambda system, tools: f"{system}\n\n"
             if (system != "" and tools)
             else system,
-        ),
-        assistant_policy=AssistantPolicy(
-            content_processor=Qwen25AssistantContentProcessor(),
         ),
         chat_template="{%- if tools %}\n    {{- '<|im_start|>system\\n' }}\n    {%- if messages[0].role == 'system' %}\n        {{- messages[0].content + '\\n\\n' }}\n    {%- endif %}\n    {{- \"# Tools\\n\\nYou may call one or more functions to assist with the user query.\\n\\nYou are provided with function signatures within <tools></tools> XML tags:\\n<tools>\" }}\n    {%- for tool in tools %}\n        {{- \"\\n\" }}\n        {{- tool | tojson }}\n    {%- endfor %}\n    {{- \"\\n</tools>\\n\\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\\n<tool_call>\\n{\\\"name\\\": <function-name>, \\\"arguments\\\": <args-json-object>}\\n</tool_call><|im_end|>\\n\" }}\n{%- else %}\n    {%- if messages[0].role == 'system' %}\n        {{- '<|im_start|>system\\n' + messages[0].content + '<|im_end|>\\n' }}\n    {%- endif %}\n{%- endif %}\n{%- set ns = namespace(multi_step_tool=true, last_query_index=messages|length - 1) %}\n{%- for message in messages[::-1] %}\n    {%- set index = (messages|length - 1) - loop.index0 %}\n    {%- if ns.multi_step_tool and message.role == \"user\" and message.content is string and not(message.content.startswith('<tool_response>') and message.content.endswith('</tool_response>')) %}\n        {%- set ns.multi_step_tool = false %}\n        {%- set ns.last_query_index = index %}\n    {%- endif %}\n{%- endfor %}\n{%- for message in messages %}\n    {%- if message.content is string %}\n        {%- set content = message.content %}\n    {%- else %}\n        {%- set content = '' %}\n    {%- endif %}\n    {%- if (message.role == \"user\") or (message.role == \"system\" and not loop.first) %}\n        {{- '<|im_start|>' + message.role + '\\n' + content + '<|im_end|>' + '\\n' }}\n    {%- elif message.role == \"assistant\" %}\n        {%- set reasoning_content = '' %}\n        {%- if message.reasoning_content is string %}\n            {%- set reasoning_content = message.reasoning_content %}\n        {%- else %}\n            {%- if '</think>' in content %}\n                {%- set reasoning_content = content.split('</think>')[0].rstrip('\\n').split('<think>')[-1].lstrip('\\n') %}\n                {%- set content = content.split('</think>')[-1].lstrip('\\n') %}\n            {%- endif %}\n        {%- endif %}\n        {%- if loop.index0 > ns.last_query_index %}\n            {%- if loop.last or (not loop.last and reasoning_content) %}\n                {{- '<|im_start|>' + message.role + '\\n<think>\\n' + reasoning_content.strip('\\n') + '\\n</think>\\n\\n' + content.lstrip('\\n') }}\n            {%- else %}\n                {{- '<|im_start|>' + message.role + '\\n' + content }}\n            {%- endif %}\n        {%- else %}\n            {{- '<|im_start|>' + message.role + '\\n' + content }}\n        {%- endif %}\n        {%- if message.tool_calls %}\n            {%- for tool_call in message.tool_calls %}\n                {%- if (loop.first and content) or (not loop.first) %}\n                    {{- '\\n' }}\n                {%- endif %}\n                {%- if tool_call.function %}\n                    {%- set tool_call = tool_call.function %}\n                {%- endif %}\n                {{- '<tool_call>\\n{\"name\": \"' }}\n                {{- tool_call.name }}\n                {{- '\", \"arguments\": ' }}\n                {%- if tool_call.arguments is string %}\n                    {{- tool_call.arguments }}\n                {%- else %}\n                    {{- tool_call.arguments | tojson }}\n                {%- endif %}\n                {{- '}\\n</tool_call>' }}\n            {%- endfor %}\n        {%- endif %}\n        {{- '<|im_end|>\\n' }}\n    {%- elif message.role == \"tool\" %}\n        {%- if loop.first or (messages[loop.index0 - 1].role != \"tool\") %}\n            {{- '<|im_start|>user' }}\n        {%- endif %}\n        {{- '\\n<tool_response>\\n' }}\n        {{- content }}\n        {{- '\\n</tool_response>' }}\n        {%- if loop.last or (messages[loop.index0 + 1].role != \"tool\") %}\n            {{- '<|im_end|>\\n' }}\n        {%- endif %}\n    {%- endif %}\n{%- endfor %}\n{%- if add_generation_prompt %}\n    {{- '<|im_start|>assistant\\n' }}\n    {%- if enable_thinking is defined and enable_thinking is false %}\n        {{- '<think>\\n\\n</think>\\n\\n' }}\n    {%- endif %}\n{%- endif %}",
     )
@@ -393,8 +417,7 @@ register_template(
 # DeepSeek-V4 (`deepseek-ai/DeepSeek-V4-Pro` / `-Flash`) — DSML tool calling +
 # a skills section. DeepSeek-V4 ships a *Python* encoder (`encoding/encoding_dsv4.py`)
 # rather than a Jinja `chat_template`, so this brick is verified against that
-# reference encoder running in **chat mode** (`thinking_mode="chat"`), the mode
-# whose static structure chat-bricks models:
+# reference encoder and the fixture files shipped next to it:
 #   - BOS prefix `<｜begin▁of▁sentence｜>`; system content sits at the very front.
 #   - Tool catalogue lands in the system block as `\n\n## Tools\n\n...`, with each
 #     tool's `function` dict dumped to one-line JSON (one per line). Extraction of
@@ -402,17 +425,34 @@ register_template(
 #     is the default `JsonFormatter`.
 #   - Tool CALLS use DSML: a `<｜DSML｜tool_calls>` block wrapping one
 #     `<｜DSML｜invoke name="...">` per call, each argument its own
-#     `<｜DSML｜parameter name="..." string="true|false">` element. This needs the
-#     custom `DeepSeekV4ToolCallContentProcessor` — args are NOT a single JSON blob.
-#   - The block is prefixed with `\n\n`, so `tool_calls_template` opens with it and
-#     `single_tool_call_template` leads each invoke with `\n` to separate parallel
-#     calls (matching the reference's `"\n".join(...)`).
-#   - Tool results merge into a user turn as `<｜User｜><tool_result>...</tool_result>`.
-#   - Chat mode closes thinking immediately: assistant turns / the generation prompt
-#     carry `</think>` (no reasoning block), exactly like `deepseek-v3.1`.
+#     `<｜DSML｜parameter name="..." string="true|false">` element (args are NOT a
+#     single JSON blob). Calls and parameters are each separated by a newline.
+#   - Tool results merge into a user turn as `<｜User｜><tool_result>...</tool_result>`,
+#     a blank line between parallel results, sorted by the order of their calls.
+#     User text right after the results joins the same turn.
+#   - Extra roles: `developer` (a user turn that can carry the tool catalogue)
+#     and `latest_reminder`.
+#   - Thinking is on by default (`enable_thinking`, native `thinking_mode`): the
+#     generation prompt ends with `<think>` and a turn is written
+#     `<think>{reasoning}</think>{content}`. With thinking off both carry a lone
+#     `</think>`, exactly like `deepseek-v3.1`.
+#   - Without tools, reasoning before the last user turn is dropped, leaving
+#     `</think>` (`preserve_thinking`, native `drop_thinking`).
+#   - `reasoning_effort="max"` puts a fixed instruction right after BOS, in
+#     thinking mode only. `"high"` and `None` add nothing.
 # The `## Skills` section is a chat-bricks addition in V4's own markdown style
 # (V4 has no native skills concept); it mirrors the tools section so a `load_skill`
 # tool catalogue can be advertised alongside the function tools.
+DEEPSEEK_V4_EFFORT_MAX = (
+    "Reasoning Effort: Absolute maximum with no shortcuts permitted.\n"
+    "You MUST be very thorough in your thinking and comprehensively decompose the "
+    "problem to resolve the root cause, rigorously stress-testing your logic against "
+    "all potential paths, edge cases, and adversarial scenarios.\n"
+    "Explicitly write out your entire deliberation process, documenting every "
+    "intermediate step, considered alternative, and rejected hypothesis to ensure "
+    "absolutely no assumption is left unchecked.\n\n"
+)
+
 register_template(
     Template(
         name="deepseek-v4",
@@ -452,14 +492,62 @@ register_template(
         ),
         single_skill_template="- {name}: {description}",
         user_template="<｜User｜>{content}",
-        assistant_template="<｜Assistant｜></think>{content}{tool_calls}<｜end▁of▁sentence｜>",
-        generation_prompt="<｜Assistant｜></think>",
-        tool_calls_template="\n\n<｜DSML｜tool_calls>{tool_calls}\n</｜DSML｜tool_calls>",
-        single_tool_call_template="\n{tool_call}",
-        observations_template="<｜User｜>{observations}",
-        single_observation_template="<tool_result>{observation}</tool_result>",
+        assistant_template="<｜Assistant｜>{think_block}{content}{tool_calls}<｜end▁of▁sentence｜>",
+        generation_prompt="<｜Assistant｜>{think_prefill}",
+        reasoning=ReasoningPolicy(
+            think_block="<think>{reasoning_content}</think>",
+            off="</think>",
+            # Reasoning before the last user turn is dropped, leaving `</think>`,
+            # unless tools are defined (then every turn keeps its reasoning).
+            # Tool results and developer messages are user turns in V4, so they
+            # count as the boundary; earlier developer messages are dropped too.
+            history=Drop(
+                leaves="</think>",
+                unless_tools=True,
+                boundary_roles=("user", "tool", "developer"),
+                also_drop_roles=("developer",),
+            ),
+            effort=Effort(
+                levels=[None, "high", "max"],
+                text={"max": DEEPSEEK_V4_EFFORT_MAX},
+                needs_thinking=True,
+            ),
+        ),
+        aliases=Aliases(
+            arguments={
+                "thinking_mode": ("enable_thinking", {"thinking": True, "chat": False}),
+                "drop_thinking": ("preserve_thinking", {True: False, False: True}),
+            }
+        ),
+        # One `invoke` per call, one `parameter` per argument: strings verbatim
+        # with string="true", everything else as JSON with string="false".
+        tool_call_policy=ToolCallPolicy(
+            tool_calls="\n\n<｜DSML｜tool_calls>\n{tool_call}\n</｜DSML｜tool_calls>",
+            tool_call='<｜DSML｜invoke name="{name}">\n{arguments}\n</｜DSML｜invoke>',
+            separator="\n",
+            arguments=PerArgument(
+                '<｜DSML｜parameter name="{key}" string="{is_string}">{value}</｜DSML｜parameter>',
+                separator="\n",
+            ),
+        ),
+        # Tool results are a user turn: consecutive results (and user text that
+        # follows them) share it, a blank line apart, in the order of the calls.
+        tool_result_policy=ToolResultPolicy(
+            tool_results="<｜User｜>{tool_result}",
+            tool_result="<tool_result>{content}</tool_result>",
+            separator="\n\n",
+            merge=True,
+            merge_following_user=True,
+            order="call",
+        ),
+        # `developer` behaves as a user turn that may carry the tool catalogue;
+        # `latest_reminder` is a context note with its own marker.
+        extra_roles={
+            "developer": "<｜User｜>{content}{tools}",
+            "latest_reminder": "<｜latest_reminder｜>{content}",
+        },
         stop_words=["<｜end▁of▁sentence｜>"],
-        global_policy=GlobalPolicy(prefix="<｜begin▁of▁sentence｜>"),
+        global_policy=GlobalPolicy(prefix="<｜begin▁of▁sentence｜>{effort_text}"),
         system_policy=SystemPolicy(
             use_system=True,
             use_system_without_system_message=False,
@@ -467,8 +555,7 @@ register_template(
         tool_policy=ToolPolicy(
             placement=ToolPlacement.SYSTEM,
             content_processor=ToolMainContentProcessor(),
-            tool_call_content_processor=DeepSeekV4ToolCallContentProcessor(),
-            formatter=JsonFormatter(),
+            formatter=JsonFormatter(ensure_ascii=False),
         ),
     )
 )
@@ -565,5 +652,165 @@ register_template(
         assistant_policy=AssistantPolicy(
             content_processor=Qwen25AssistantContentProcessor(),
         ),
+    )
+)
+
+
+# K2-Horizon (`IFM/K2-Horizon-375B-A23B`, `-7B`, `-MoVA-36B-A4B`; one shared chat
+# template). Verified against the official Jinja template rendered over the cases
+# in `tests/test_builtin_templates/fixtures/k2_horizon`.
+#   - Every assistant turn has a think block; thinking cannot be turned off.
+#     `reasoning_effort` (high / medium / low) selects the think tag, and a past
+#     turn keeps the tag of the level it was sampled at (`reasoning_effort` on the
+#     message, or the native `think` / `think_fast` / `think_faster` fields).
+#   - The tool catalogue comes first in the system block, then the call-format
+#     instructions, then the system message (a blank line apart when both exist).
+#   - `tool_presentation_format` (markdown / xml / json) picks how tool definitions
+#     are shown; `tool_call_format` (xml / xml_typed / json) picks how calls are
+#     written. Each call format carries its own instructions for the model, which
+#     fill `{call_instructions}` after the catalogue.
+#   - Each tool result is a `tool` turn of its own. System messages may also
+#     appear mid-conversation.
+# The Markdown/XML tool presentations and the `xml_typed` argument types walk
+# JSON schemas; they are produced by the official template's own macros (see
+# `policies/k2.py`). The official template is also this template's Jinja export.
+_K2_CALL_WRAP = "Wrap all tool calls in a single <ifm|tool_calls></ifm|tool_calls> block. "
+_K2_VALUES = (
+    "String and scalar parameters should be written as plain text. "
+    "Array and object parameters should be written as JSON literals."
+)
+K2_CALL_INSTRUCTIONS = {
+    "json": (
+        _K2_CALL_WRAP
+        + "For each call, emit one JSON object with the function name and arguments "
+        "on the same line inside <ifm|tool_call></ifm|tool_call> tags:\n\n"
+        "<ifm|tool_calls>\n"
+        '<ifm|tool_call>{"name": <function-name>, "arguments": <args-json-object>}</ifm|tool_call>\n'
+        "</ifm|tool_calls>"
+    ),
+    "xml": (
+        _K2_CALL_WRAP
+        + "For each call, write the function name at the start of <ifm|tool_call>, "
+        "followed by paired <ifm|arg_key> and <ifm|arg_value> tags for each argument:\n\n"
+        "<ifm|tool_calls>\n"
+        "<ifm|tool_call>$FUNCTION_NAME\n"
+        "<ifm|arg_key>$PARAMETER_NAME</ifm|arg_key>\n"
+        "<ifm|arg_value>$PARAMETER_VALUE</ifm|arg_value>\n"
+        "...\n"
+        "</ifm|tool_call>\n"
+        "</ifm|tool_calls>\n\n" + _K2_VALUES
+    ),
+    "xml_typed": (
+        _K2_CALL_WRAP
+        + "For each call, write the function name at the start of <ifm|tool_call>, "
+        "followed by <ifm|arg_key>, <ifm|arg_type>, and <ifm|arg_value> tags for each argument:\n\n"
+        "<ifm|tool_calls>\n"
+        "<ifm|tool_call>$FUNCTION_NAME\n"
+        "<ifm|arg_key>$PARAMETER_NAME</ifm|arg_key>\n"
+        "<ifm|arg_type>$ARGUMENT_TYPE</ifm|arg_type>\n"
+        "<ifm|arg_value>$PARAMETER_VALUE</ifm|arg_value>\n"
+        "...\n"
+        "</ifm|tool_call>\n"
+        "</ifm|tool_calls>\n\n"
+        "Use the parameter type shown in the tool definition. If that type contains "
+        "anyOf or oneOf, use the actual argument value type instead. " + _K2_VALUES
+    ),
+}
+
+_K2_TOOL_CALLS = "<ifm|tool_calls>{tool_call}\n</ifm|tool_calls>"
+_K2_XML_CALL = "\n<ifm|tool_call>{name}\n{arguments}</ifm|tool_call>"
+
+register_template(
+    Template(
+        name="k2-horizon",
+        global_policy=GlobalPolicy(prefix="<|ifm|begin_of_text|>"),
+        system_template="<|ifm|im_start|>system\n{tools}{system_message}<|ifm|im_end|>",
+        tools_template=(
+            "# Tools\nYou may call one or more tools to assist with the user query.\n\n"
+            "Available tools are:\n\n{tools}\n\n"
+            "When calling tools, you MUST follow the tool-call format below:\n\n"
+            "{call_instructions}"
+        ),
+        user_template="<|ifm|im_start|>user\n{content}<|ifm|im_end|>",
+        assistant_template=(
+            "<|ifm|im_start|>assistant\n{think_block}{content}{tool_calls}<|ifm|im_end|>"
+        ),
+        generation_prompt="<|ifm|im_start|>assistant\n{think_prefill}",
+        stop_words=["<|ifm|im_end|>"],
+        arguments=[
+            Argument("tool_presentation_format", ["markdown", "xml", "json"], default="markdown"),
+            Argument("tool_call_format", ["xml", "xml_typed", "json"], default="xml"),
+        ],
+        reasoning=ReasoningPolicy(
+            think_block="<{think_tag}>\n{reasoning_content}</{think_tag}>",
+            off=None,
+            history=Keep(),
+            effort=Effort(
+                levels=["high", "medium", "low"],
+                default="high",
+                tag={
+                    "high": "ifm|think",
+                    "medium": "ifm|think_fast",
+                    "low": "ifm|think_faster",
+                },
+            ),
+        ),
+        aliases=Aliases(
+            message_effort={"think": "high", "think_fast": "medium", "think_faster": "low"}
+        ),
+        system_policy=SystemPolicy(
+            use_system=True,
+            use_system_without_system_message=False,
+            system_message_with_tools="\n\n{system_message}",
+            mid_conversation_template="<|ifm|im_start|>system\n{content}<|ifm|im_end|>",
+        ),
+        tool_policy=ToolPolicy(
+            placement=ToolPlacement.SYSTEM,
+            formatter=By(
+                "tool_presentation_format",
+                {
+                    "markdown": K2ToolPresentation("markdown"),
+                    "xml": K2ToolPresentation("xml"),
+                    "json": K2ToolPresentation("json"),
+                },
+            ),
+        ),
+        tool_call_policy=By(
+            "tool_call_format",
+            {
+                "xml": ToolCallPolicy(
+                    tool_calls=_K2_TOOL_CALLS,
+                    tool_call=_K2_XML_CALL,
+                    arguments=PerArgument(
+                        "<ifm|arg_key>{key}</ifm|arg_key>\n"
+                        "<ifm|arg_value>{value}</ifm|arg_value>\n"
+                    ),
+                    instructions=K2_CALL_INSTRUCTIONS["xml"],
+                ),
+                "xml_typed": ToolCallPolicy(
+                    tool_calls=_K2_TOOL_CALLS,
+                    tool_call=_K2_XML_CALL,
+                    arguments=PerArgument(
+                        "<ifm|arg_key>{key}</ifm|arg_key>\n"
+                        "<ifm|arg_type>{type}</ifm|arg_type>\n"
+                        "<ifm|arg_value>{value}</ifm|arg_value>\n",
+                        type_from=K2ArgumentType(),
+                    ),
+                    instructions=K2_CALL_INSTRUCTIONS["xml_typed"],
+                ),
+                "json": ToolCallPolicy(
+                    tool_calls=_K2_TOOL_CALLS,
+                    tool_call='\n<ifm|tool_call>{{"name": "{name}", "arguments": {arguments}}}</ifm|tool_call>',
+                    arguments=JsonObject(),
+                    instructions=K2_CALL_INSTRUCTIONS["json"],
+                ),
+            },
+        ),
+        tool_result_policy=ToolResultPolicy(
+            tool_result="<|ifm|im_start|>tool\n{content}<|ifm|im_end|>",
+            merge=False,
+            content_separator="\n",
+        ),
+        chat_template=k2_official_template(),
     )
 )
