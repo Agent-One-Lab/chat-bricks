@@ -21,6 +21,7 @@ prompt the model was given.
 import dataclasses
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
+from ..errors import ConversationError
 from .arguments import Argument, TemplateArgumentError
 
 REASONING_PLACEHOLDER = "{reasoning_content}"
@@ -145,6 +146,10 @@ class ReasoningPolicy:
             its reasoning and removed from the content.
         strip: Characters stripped from both ends of the reasoning, and from the
             start of the content that follows a think block (Qwen: ``"\n"``).
+        require_reasoning: Every assistant message must carry its reasoning as a
+            string field (an empty string counts). A message without one raises
+            ``ConversationError`` instead of being written with an empty think
+            block. Enforced unless the template is rendered with ``strict=False``.
     """
 
     think_block: str
@@ -156,6 +161,7 @@ class ReasoningPolicy:
     turns_follow: str = "argument"
     inline_tags: Optional[Tuple[str, str]] = None
     strip: str = ""
+    require_reasoning: bool = False
 
     def __post_init__(self):
         if self.turns_follow not in ("argument", "message"):
@@ -255,7 +261,7 @@ class ReasoningPolicy:
             return None
         level = self.effort.message_default if recorded_level is None else recorded_level
         if level not in self.effort.levels:
-            raise TemplateArgumentError(
+            raise ConversationError(
                 f"Message records reasoning_effort={level!r}, which is not one of "
                 f"the levels {self.effort.levels!r}."
             )

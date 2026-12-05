@@ -4,6 +4,7 @@ import logging
 from typing import TYPE_CHECKING, Dict, List, Tuple, Union
 
 from ..constants import Role, ToolPlacement
+from ..errors import ConversationError
 from ..policies.arguments import resolve_by
 from ..policies.reasoning_policy import DROPPED, OFF, SHOWN, Drop
 
@@ -43,7 +44,9 @@ class Renderer:
     def _render_tool_calls(self, tool_calls: List[Dict], has_content: bool = False) -> str:
         policy = resolve_by(self.template.tool_call_policy, self.arguments)
         if policy is not None:
-            return policy.render(tool_calls, tools=self._tools, has_content=has_content)
+            return policy.render(
+                tool_calls, tools=self._tools, has_content=has_content, strict=self._strict()
+            )
 
         # Legacy fields: tool_calls_template / single_tool_call_template and an
         # optional per-call content processor.
@@ -86,7 +89,7 @@ class Renderer:
             elif isinstance(tool_observation_content, list):
                 return "\n".join([item["text"] for item in tool_observation_content])
             else:
-                raise ValueError(
+                raise ConversationError(
                     f"Invalid tool observation content type: {type(tool_observation_content)}"
                 )
 
@@ -113,9 +116,9 @@ class Renderer:
                         + self.template.vision_end
                     )
                 else:
-                    raise ValueError(f"Invalid message type: {item['type']}")
+                    raise ConversationError(f"Invalid message type: {item['type']}")
         else:
-            raise ValueError(
+            raise ConversationError(
                 f"Invalid tool observation content type: {type(tool_observation_content)}"
             )
 
@@ -202,6 +205,13 @@ class Renderer:
                 ):
                     following_user_text = self._content_text(messages[j].get("content"))
                     j += 1
+                if policy.require_content and self._strict():
+                    for m in group:
+                        if m.get("content") is None or m.get("content") == []:
+                            raise ConversationError(
+                                "Tool message content must not be empty (render with "
+                                "strict=False to write it as empty)."
+                            )
                 contents = [
                     self._tool_result_text(m.get("content"), policy.content_separator)
                     for m in group
@@ -236,7 +246,7 @@ class Renderer:
             elif item["type"] in ("image", "image_url", "video"):
                 text += self._vision_placeholder(item["type"])
             else:
-                raise ValueError(f"Invalid message type: {item['type']}")
+                raise ConversationError(f"Invalid message type: {item['type']}")
         return text
 
     def _tool_result_text(self, content, separator: str = "") -> str:
@@ -467,7 +477,7 @@ class Renderer:
                 # A system message after the first message.
                 brick = self.template.system_policy.mid_conversation_template
                 if brick is None:
-                    raise ValueError(
+                    raise ConversationError(
                         f"Template '{self.template.name}' only accepts a system "
                         f"message at the start of the conversation (message {i})."
                     )
@@ -547,7 +557,7 @@ class Renderer:
                 roles.append(Role.TOOL)
                 element_token_ids.append(None)
             else:
-                raise ValueError(f"Invalid role: {message['role']}")
+                raise ConversationError(f"Invalid role: {message['role']}")
 
         return elements, roles, element_token_ids
 
@@ -571,7 +581,7 @@ class Renderer:
         elif role in (self.template.extra_roles or {}):
             return Role.EXTRA
         else:
-            raise ValueError(f"Invalid role: {role}")
+            raise ConversationError(f"Invalid role: {role}")
 
     def _find_insert_tools_index(
         self, work_messages: List[Dict], placement: ToolPlacement
@@ -673,7 +683,7 @@ class Renderer:
                         + self.template.vision_end
                     )
                 else:
-                    raise ValueError(f"Invalid message type: {item['type']}")
+                    raise ConversationError(f"Invalid message type: {item['type']}")
 
         if self.template.user_template_with_tools:
             user_message = self.template.user_template_with_tools.format(
@@ -705,13 +715,17 @@ class Renderer:
                         + self.template.vision_end
                     )
                 else:
-                    raise ValueError(f"Invalid message type: {item['type']}")
+                    raise ConversationError(f"Invalid message type: {item['type']}")
         user_message = self.template.user_template.format(content=text)
         return user_message
 
     # ------------------------------------------------------------------
     # Reasoning policy support
     # ------------------------------------------------------------------
+    def _strict(self) -> bool:
+        """Whether the template's declared input requirements are enforced."""
+        return bool(self.arguments.get("strict", True))
+
     def _slots(self) -> Dict[str, str]:
         """Argument-driven placeholders and their current text. A slot's value
         depends only on template arguments, never on message content."""
@@ -774,6 +788,12 @@ class Renderer:
                 if isinstance(message.get(field), str):
                     return message[field], field_level, content
         inline, content = self.template.reasoning.split_inline(content)
+        if inline is None and self.template.reasoning.require_reasoning and self._strict():
+            fields = ["reasoning_content", "reasoning"] + list(aliases.message_effort if aliases else [])
+            raise ConversationError(
+                f"Assistant message has no reasoning: provide one of {fields} as a string "
+                f"(an empty string is allowed), or render with strict=False."
+            )
         return inline or "", level, content
 
     def _assistant_head(self) -> str:
@@ -883,7 +903,8 @@ class Renderer:
         if isinstance(content, str):
             text = content
         else:
-            assert len(content) == 1, "Assistant message must be a single message"
+            if content is None or len(content) != 1:
+                raise ConversationError("Assistant message must have exactly one content part")
             text = content[0]["text"]
 
         if self.template.assistant_policy.content_processor is not None:
@@ -993,8 +1014,10 @@ class Renderer:
         leading, trailing = "", ""
         try:
             if reasoning is not None:
+                # The parts are given directly: this is a probe of the template's
+                # glue, not a message, so input requirements do not apply to it.
                 _asst, (_prefix, content, _suffix) = self._encode_assistant_with_reasoning(
-                    {"content": sentinel}, SHOWN
+                    {"content": sentinel}, SHOWN, parts=("", None, sentinel)
                 )
             else:
                 asst = self._encode_assistant_message(sentinel)
@@ -1281,14 +1304,14 @@ class HFRenderer(Renderer):
         )
         role = messages[turn_idx].get("role")
         if not rendered_twice.startswith(current_prompt):
-            raise ValueError(
+            raise ConversationError(
                 f"[chat-bricks] cannot isolate turn {turn_idx} ({role}) for template "
                 f"{self.template.name}: repeating the message changed the rendering of "
                 "earlier turns."
             )
         delta = rendered_twice[len(current_prompt):]
         if not delta or not current_prompt.endswith(delta):
-            raise ValueError(
+            raise ConversationError(
                 f"[chat-bricks] cannot isolate turn {turn_idx} ({role}) for template "
                 f"{self.template.name}: the repeated message does not render as a suffix "
                 "of the conversation."

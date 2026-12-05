@@ -130,7 +130,11 @@ def test_spliced_turns_are_consistent_by_construction(tok):
         assert row["input_ids"] == prompt["input_ids"] + sampled + tok.encode("\n", add_special_tokens=False)
 
 
-@pytest.mark.parametrize("template,kwargs", [("deepseek-v4", {}), ("deepseek-v4", {"enable_thinking": False}), ("k2-horizon", {})])
+@pytest.mark.parametrize("template,kwargs", [
+    ("deepseek-v4", {}),
+    ("deepseek-v4", {"enable_thinking": False}),
+    ("k2-horizon", {"strict": False}),  # strict K2 rejects the message without reasoning outright
+])
 def test_argument_driven_templates_never_mismatch(template, kwargs):
     for messages in (WITH_REASONING, WITHOUT_REASONING):
         chat = Chat(template, messages)

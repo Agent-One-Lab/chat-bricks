@@ -108,7 +108,8 @@ def tokenize_conversation(
         max_length: The maximum length of the input
         tools: The tools
         processor: The processor
-        return_tensors: The return tensors
+        return_tensors: ``"pt"`` (default) returns torch tensors of shape ``(1, n)``;
+            ``None`` returns plain lists of length ``n`` and needs no torch.
         use_token_ids: Splice assistant messages' ``token_ids`` instead of re-encoding
             their text (see ``Chat``). False re-encodes every turn from text.
         **kwargs: Additional kwargs for the chat template, e.g. enable_thinking
@@ -125,15 +126,14 @@ def tokenize_conversation(
         ignore_tool_calls=ignore_tool_calls,
         use_token_ids=use_token_ids,
     )
-    inputs = chat.tokenize(tokenizer, tools=tools, processor=processor, train_on_last_turn_only=train_on_last_turn_only, **kwargs)
+    inputs = chat.tokenize(tokenizer, tools=tools, processor=processor, train_on_last_turn_only=train_on_last_turn_only, return_tensors=return_tensors, **kwargs)
 
     if max_length is not None:
-        inputs["input_ids"] = inputs["input_ids"][:, :max_length]
-        inputs["attention_mask"] = inputs["attention_mask"][:, :max_length]
-        if "labels" in inputs:
-            inputs["labels"] = inputs["labels"][:, :max_length]
-        if "action_mask" in inputs:
-            inputs["action_mask"] = inputs["action_mask"][:, :max_length]
+        # Tensors are (1, n); plain lists (return_tensors=None) are flat.
+        cut = (lambda v: v[:, :max_length]) if return_tensors == "pt" else (lambda v: v[:max_length])
+        for key in ("input_ids", "attention_mask", "labels", "action_mask"):
+            if key in inputs:
+                inputs[key] = cut(inputs[key])
 
     return inputs
 
@@ -174,7 +174,7 @@ def tokenize_conversations(
             template=template,
             max_length=max_length,
             processor=processor,
-            return_tensors=return_tensors,
+            return_tensors="pt",  # tensors internally; this function batches and pads
             ignore_tool_calls=ignore_tool_calls,
             train_on_last_turn_only=train_on_last_turn_only,
             use_token_ids=use_token_ids,

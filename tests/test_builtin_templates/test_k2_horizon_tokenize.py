@@ -67,7 +67,8 @@ def test_spliced_ids_continue_the_generation_prompt(tok, level, tag):
     ]
     messages = [
         {"role": "user", "content": "one"},
-        {"role": "assistant", "content": "Answer.", "reasoning_effort": level, "token_ids": sampled},
+        {"role": "assistant", "reasoning_content": "THOUGHT", "content": "Answer.",
+         "reasoning_effort": level, "token_ids": sampled},
     ]
     prompt = _tok(messages[:1], tok, add_generation_prompt=True, reasoning_effort=level)["input_ids"]
     full = _tok(messages, tok)

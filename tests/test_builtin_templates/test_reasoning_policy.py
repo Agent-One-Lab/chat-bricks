@@ -7,7 +7,7 @@ prefill override, and the definition-time checks.
 
 import pytest
 
-from chat_bricks import (Aliases, Argument, By, Chat, Drop, Effort, Keep,
+from chat_bricks import (Aliases, Argument, By, Chat, ConversationError, Drop, Effort, Keep,
                          ReasoningPolicy, Template, TemplateArgumentError)
 from chat_bricks.policies import resolve_by
 
@@ -113,7 +113,7 @@ def test_mask_splits_after_the_tag_of_each_turn():
 
 def test_unknown_recorded_level_is_rejected():
     messages = [USER, {"role": "assistant", "reasoning_content": "R", "reasoning_effort": "max", "content": "A"}]
-    with pytest.raises(TemplateArgumentError):
+    with pytest.raises(ConversationError):  # a problem in the data, not in the arguments
         Chat(tagged_template(), messages).prompt()
 
 

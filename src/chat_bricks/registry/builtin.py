@@ -671,6 +671,10 @@ register_template(
 #     fill `{call_instructions}` after the catalogue.
 #   - Each tool result is a `tool` turn of its own. System messages may also
 #     appear mid-conversation.
+#   - Like the official template, it rejects (ConversationError) an assistant
+#     message without a reasoning field, tool-call arguments that are not an
+#     object, and a tool message without content. `strict=False` accepts them
+#     instead: an empty think block, parsed JSON-string arguments, empty content.
 # The Markdown/XML tool presentations and the `xml_typed` argument types walk
 # JSON schemas; they are produced by the official template's own macros (see
 # `policies/k2.py`). The official template is also this template's Jinja export.
@@ -745,6 +749,7 @@ register_template(
             think_block="<{think_tag}>\n{reasoning_content}</{think_tag}>",
             off=None,
             history=Keep(),
+            require_reasoning=True,
             effort=Effort(
                 levels=["high", "medium", "low"],
                 default="high",
@@ -786,6 +791,7 @@ register_template(
                         "<ifm|arg_value>{value}</ifm|arg_value>\n"
                     ),
                     instructions=K2_CALL_INSTRUCTIONS["xml"],
+                    require_object_arguments=True,
                 ),
                 "xml_typed": ToolCallPolicy(
                     tool_calls=_K2_TOOL_CALLS,
@@ -797,12 +803,14 @@ register_template(
                         type_from=K2ArgumentType(),
                     ),
                     instructions=K2_CALL_INSTRUCTIONS["xml_typed"],
+                    require_object_arguments=True,
                 ),
                 "json": ToolCallPolicy(
                     tool_calls=_K2_TOOL_CALLS,
                     tool_call='\n<ifm|tool_call>{{"name": "{name}", "arguments": {arguments}}}</ifm|tool_call>',
                     arguments=JsonObject(),
                     instructions=K2_CALL_INSTRUCTIONS["json"],
+                    require_object_arguments=True,
                 ),
             },
         ),
@@ -810,6 +818,7 @@ register_template(
             tool_result="<|ifm|im_start|>tool\n{content}<|ifm|im_end|>",
             merge=False,
             content_separator="\n",
+            require_content=True,
         ),
         chat_template=k2_official_template(),
     )

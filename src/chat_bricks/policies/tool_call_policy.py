@@ -27,6 +27,8 @@ import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Union
 
+from ..errors import ConversationError
+
 
 def fill(template: str, **values) -> str:
     """Substitute ``{name}`` placeholders in one pass; ``{{``/``}}`` are braces.
@@ -105,7 +107,9 @@ class PerArgument:
             for formats that write each argument's declared type.
 
     Arguments that arrive as a string that is not valid JSON are treated as a
-    single string argument named ``arguments``.
+    single string argument named ``arguments``. Arguments that are neither an
+    object nor a string (a list, a number) cannot be written one per key and
+    raise ``ConversationError``.
     """
 
     argument: str
@@ -123,6 +127,11 @@ class PerArgument:
     def format(self, arguments, name: str = "", tools=None, raw: str = None) -> str:
         if isinstance(arguments, str):
             arguments = {"arguments": arguments}
+        if not isinstance(arguments, dict):
+            raise ConversationError(
+                f"Arguments of tool call '{name}' must be an object to be written one "
+                f"per argument, got {type(arguments).__name__}."
+            )
         pieces = []
         for key, value in arguments.items():
             is_string = isinstance(value, str)
@@ -151,6 +160,10 @@ class ToolCallPolicy:
     # How to write a call in this format, as told to the model. Fills
     # ``{call_instructions}`` in the tools / system template.
     instructions: str = ""
+    # A call's arguments must arrive as an object: a JSON string raises
+    # ``ConversationError`` instead of being parsed, and null arguments are not
+    # read as "no arguments". Enforced unless rendered with ``strict=False``.
+    require_object_arguments: bool = False
 
     def __post_init__(self):
         if "{tool_call}" not in self.tool_calls:
@@ -159,12 +172,20 @@ class ToolCallPolicy:
             raise ValueError("ToolCallPolicy.tool_call must contain {name}.")
 
     @staticmethod
-    def _normalize(tool_call: Dict):
+    def _normalize(tool_call: Dict, require_object: bool = False):
         """(name, arguments, id, raw) from an OpenAI-style or flat tool call.
         Arguments given as a JSON string are parsed (an unparseable string is
-        kept); ``raw`` is that original string, or None."""
+        kept); ``raw`` is that original string, or None. With ``require_object``
+        a string is refused and null stays null."""
         function = tool_call["function"] if "function" in tool_call else tool_call
         arguments = function.get("arguments", {})
+        if require_object:
+            if isinstance(arguments, str):
+                raise ConversationError(
+                    f"Arguments of tool call '{function.get('name')}' must be an object, "
+                    f"not a JSON string. Parse them first, or render with strict=False."
+                )
+            return function["name"], arguments, tool_call.get("id", function.get("id", "")), None
         raw = arguments if isinstance(arguments, str) else None
         if isinstance(arguments, str):
             try:
@@ -178,10 +199,13 @@ class ToolCallPolicy:
         call_id = tool_call.get("id", function.get("id", ""))
         return function["name"], arguments, call_id, raw
 
-    def render(self, tool_calls: List[Dict], tools=None, has_content: bool = False) -> str:
+    def render(
+        self, tool_calls: List[Dict], tools=None, has_content: bool = False, strict: bool = True
+    ) -> str:
         rendered = []
+        require_object = self.require_object_arguments and strict
         for index, tool_call in enumerate(tool_calls):
-            name, arguments, call_id, raw = self._normalize(tool_call)
+            name, arguments, call_id, raw = self._normalize(tool_call, require_object)
             rendered.append(
                 fill(
                     self.tool_call,
@@ -211,6 +235,9 @@ class ToolResultPolicy:
             same turn, after ``separator``.
         content_separator: Text between the parts of one result whose content
             is a list of parts.
+        require_content: A tool message must have content: null or an empty
+            list raises ``ConversationError`` instead of being written as empty.
+            Enforced unless rendered with ``strict=False``.
         order: ``"message"`` keeps the order of the tool messages; ``"call"``
             sorts merged results by the order of the calls they answer (matched
             by ``tool_call_id``; results without a known id keep their place
@@ -224,6 +251,7 @@ class ToolResultPolicy:
     merge_following_user: bool = False
     content_separator: str = ""
     order: str = "message"
+    require_content: bool = False
 
     def __post_init__(self):
         if "{content}" not in self.tool_result:

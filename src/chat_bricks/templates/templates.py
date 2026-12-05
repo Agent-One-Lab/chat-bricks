@@ -10,6 +10,7 @@ from collections import defaultdict
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple, Union
 
+from ..errors import ConversationError
 from ..policies import (Aliases, Argument, AssistantPolicy, By, GlobalPolicy,
                         PrefillMismatchError, ReasoningPolicy, SkillPolicy, SystemPolicy,
                         TemplateArgumentError, ToolCallPolicy, ToolPolicy,
@@ -112,6 +113,14 @@ def _encode_element_with_token_ids(tokenizer, element: str, entry):
     return cur
 
 
+def _is_jinja_template_error(error: Exception) -> bool:
+    try:
+        from jinja2.exceptions import TemplateError
+    except ImportError:  # pragma: no cover - jinja2 is a dependency
+        return False
+    return isinstance(error, TemplateError)
+
+
 def _train_on_last_turn_only(mask_flags: List[bool]) -> None:
     """Mask every trained span except the last one, in place."""
     last_trained = -1
@@ -194,6 +203,9 @@ class Template:
             The brick takes ``{content}`` and optionally ``{tools}`` (tools attached
             to that message). Extra-role messages are never trained on.
         arguments: Model-specific arguments this template accepts at render time.
+            A template whose policies declare input requirements (``require_reasoning``,
+            ``require_object_arguments``, ``require_content``) also accepts ``strict``
+            (default True); ``strict=False`` switches those checks off.
         aliases: The model's native names for shared arguments and message fields.
     """
 
@@ -341,6 +353,9 @@ class Template:
         """Every argument this template accepts: the ones its reasoning policy
         implies plus its model-specific ones."""
         declared = list(self.reasoning.arguments()) if self.reasoning is not None else []
+        if self._has_requirements():
+            # Input checks the template declares can be switched off in one place.
+            declared.append(Argument("strict", type=bool, default=True))
         declared += list(self.arguments or [])
         names = [a.name for a in declared]
         duplicates = sorted({n for n in names if names.count(n) > 1})
@@ -349,6 +364,17 @@ class Template:
                 f"Template '{self.name}' declares argument(s) {duplicates!r} more than once."
             )
         return declared
+
+    def _has_requirements(self) -> bool:
+        """Whether any policy declares an input requirement (``require_*``)."""
+        def choices(policy):
+            return list(policy.choices.values()) if isinstance(policy, By) else [policy]
+
+        return bool(
+            (self.reasoning is not None and self.reasoning.require_reasoning)
+            or any(getattr(p, "require_object_arguments", False) for p in choices(self.tool_call_policy))
+            or any(getattr(p, "require_content", False) for p in choices(self.tool_result_policy))
+        )
 
     def resolve_arguments(self, kwargs: Dict[str, Any] = None) -> Dict[str, Any]:
         """Validate render-time keyword arguments and fill in defaults.
@@ -872,9 +898,18 @@ class HFTemplate(Template):
             elements: The list of string *elements* that compose the prompt
             mask_flags: The list of mask flags for the elements
         """
-        prompt, elements, mask_flags, element_token_ids = self._renderer.render(
-            messages, tools=tools, add_generation_prompt=add_generation_prompt, **kwargs
-        )
+        try:
+            prompt, elements, mask_flags, element_token_ids = self._renderer.render(
+                messages, tools=tools, add_generation_prompt=add_generation_prompt, **kwargs
+            )
+        except Exception as error:
+            # A chat template rejects a conversation by raising a Jinja
+            # TemplateError (its own ``raise_exception`` included).
+            if _is_jinja_template_error(error):
+                raise ConversationError(
+                    f"The chat template of '{self.name}' rejected the conversation: {error}"
+                ) from error
+            raise
         if train_on_last_turn_only:
             _train_on_last_turn_only(mask_flags)
         return prompt, elements, mask_flags, element_token_ids

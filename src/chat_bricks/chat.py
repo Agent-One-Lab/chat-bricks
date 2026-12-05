@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, Dict, List, Union
 
+from .errors import ConversationError
 from .registry import get_template
 from .templates import HFTemplate, Template
 
@@ -62,13 +63,15 @@ class Chat:
         self.flags = {}
 
     def _detect_labels(self, messages):
+        if not messages:
+            raise ConversationError("The conversation has no messages.")
         message = messages[0]
         if "role" in message and "content" in message:
             return "role", "content"
         elif "from" in message and "value" in message:
             return "from", "value"
         else:
-            raise ValueError("Cannot find role label and content label in the data.")
+            raise ConversationError("Cannot find role label and content label in the data.")
 
     def preprocess_messages(self, messages: List[Dict]) -> List[Dict]:
         """
@@ -100,7 +103,7 @@ class Chat:
                     elif item["type"] in ["image", "image_url"]:
                         pass
                     else:
-                        raise ValueError(f"Invalid message type: {item['type']}")
+                        raise ConversationError(f"Invalid message type: {item['type']}")
             else:
                 if (
                     len(message["content"]) == 1
@@ -228,6 +231,7 @@ class Chat:
         skills=None,
         processor=None,
         train_on_last_turn_only=False,
+        return_tensors: str = "pt",
         **kwargs,
     ) -> List[int]:
         """Tokenize the messages.
@@ -238,6 +242,8 @@ class Chat:
             tools: The tools to use for the chat.
             skills: Optional list of skill objects/dicts (see ``Chat.__init__``).
             processor: The processor to use for the chat.
+            return_tensors: ``"pt"`` (default) returns torch tensors of shape
+                ``(1, n)``; ``None`` returns plain lists of length ``n``.
 
         Returns:
             inputs (dict): Inputs for helping training.
@@ -268,7 +274,7 @@ class Chat:
         return self.template.encode(
             messages=self.messages,
             tokenizer=tokenizer,
-            return_tensors="pt",
+            return_tensors=return_tensors,
             tools=tools,
             skills=skills,
             add_generation_prompt=add_generation_prompt,

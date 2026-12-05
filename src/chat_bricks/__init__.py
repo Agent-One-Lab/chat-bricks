@@ -1,5 +1,6 @@
 from .chat import Chat
 from .constants import Role, ToolPlacement
+from .errors import ConversationError
 from .policies import (Aliases, Argument, AssistantPolicy, By, Drop, Effort,
                        GlobalPolicy, Json, JsonCompactFormatter, JsonObject,
                        Keep, PerArgument, PrefillMismatchError,
@@ -32,6 +33,7 @@ def __getattr__(name):
 
 __all__ = [
     "Chat",
+    "ConversationError",
     "Json",
     "JsonObject",
     "PerArgument",

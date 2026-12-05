@@ -17,6 +17,7 @@ import functools
 import json
 from typing import Dict, List
 
+from ..errors import ConversationError
 from .tool_policy import ToolFormatter
 
 # The macro definitions sit between these two markers of the official template;
@@ -36,7 +37,8 @@ def official_template() -> str:
 
 
 def _raise(message):
-    raise ValueError(message)
+    # The official template's own complaints about a tool definition or message.
+    raise ConversationError(message)
 
 
 @functools.lru_cache(maxsize=None)
@@ -61,10 +63,25 @@ def _compiled(entry: str):
     return env.from_string(macros + entry)
 
 
+def _render(template, **variables) -> str:
+    """Render official macros; data they cannot handle is a ConversationError.
+
+    Besides its own ``raise_exception`` complaints, the template fails with a
+    Jinja error on shapes it does not expect (a tool without a name, say). Both
+    mean the conversation cannot be rendered.
+    """
+    from jinja2.exceptions import TemplateError
+
+    try:
+        return template.render(**variables)
+    except TemplateError as error:
+        raise ConversationError(f"K2-Horizon template: {type(error).__name__}: {error}") from error
+
+
 class K2ToolPresentation(ToolFormatter):
     """The tool list as K2-Horizon presents it, in one of its three formats.
 
-    Malformed tool definitions raise ``ValueError`` with the official template's
+    Malformed tool definitions raise ``ConversationError`` with the official template's
     message. A tool the Markdown/XML forms cannot represent makes the whole list
     fall back to the JSON form, as the official template does.
     """
@@ -82,7 +99,7 @@ class K2ToolPresentation(ToolFormatter):
             "{{- validate_tools(tools, fmt != 'json') }}"
             "{{- render_tool_presentation(tools, fmt) }}"
         )
-        return template.render(tools=tools, fmt=self.presentation_format)
+        return _render(template, tools=tools, fmt=self.presentation_format)
 
     def jinja(self) -> str:
         raise NotImplementedError(
@@ -98,4 +115,4 @@ class K2ArgumentType:
 
     def __call__(self, tools, tool_name: str, key: str, value) -> str:
         template = _compiled("{{- render_arg_type(tools, tool_name, key, value) }}")
-        return template.render(tools=tools or [], tool_name=tool_name, key=key, value=value)
+        return _render(template, tools=tools or [], tool_name=tool_name, key=key, value=value)
