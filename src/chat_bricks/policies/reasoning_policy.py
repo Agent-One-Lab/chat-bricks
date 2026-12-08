@@ -150,6 +150,10 @@ class ReasoningPolicy:
             string field (an empty string counts). A message without one raises
             ``ConversationError`` instead of being written with an empty think
             block. Enforced unless the template is rendered with ``strict=False``.
+        default_preserve_thinking: Value of ``preserve_thinking`` when not
+            passed. By default it follows ``history`` (``Keep``: True, ``Drop``:
+            False). A ``Drop`` history may default to True for models that keep
+            reasoning unless told otherwise (Qwen3.8).
     """
 
     think_block: str
@@ -162,8 +166,15 @@ class ReasoningPolicy:
     inline_tags: Optional[Tuple[str, str]] = None
     strip: str = ""
     require_reasoning: bool = False
+    default_preserve_thinking: Optional[bool] = None
 
     def __post_init__(self):
+        if self.default_preserve_thinking is None:
+            self.default_preserve_thinking = isinstance(self.history, Keep)
+        elif isinstance(self.history, Keep) and not self.default_preserve_thinking:
+            raise TemplateArgumentError(
+                "default_preserve_thinking=False needs a Drop history."
+            )
         if self.turns_follow not in ("argument", "message"):
             raise TemplateArgumentError("turns_follow must be 'argument' or 'message'.")
         if self.turns_follow == "message" and self.off is None:
@@ -197,7 +208,7 @@ class ReasoningPolicy:
     def arguments(self) -> List[Argument]:
         declared = [
             Argument("enable_thinking", type=bool, default=self.default_enable_thinking),
-            Argument("preserve_thinking", type=bool, default=isinstance(self.history, Keep)),
+            Argument("preserve_thinking", type=bool, default=self.default_preserve_thinking),
         ]
         if self.effort is not None:
             declared.append(

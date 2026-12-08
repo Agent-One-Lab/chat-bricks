@@ -249,6 +249,31 @@ class Renderer:
                 raise ConversationError(f"Invalid message type: {item['type']}")
         return text
 
+    @staticmethod
+    def _trimmed(message: Dict) -> Dict:
+        """A copy of ``message`` whose content has no whitespace at either end.
+
+        Content given as parts is trimmed as the text it flattens to: leading
+        whitespace is removed from the text parts before the first non-empty
+        part, trailing whitespace from those after the last one. Image and video
+        parts are never whitespace, so they stop the trimming.
+        """
+        content = message.get("content")
+        if isinstance(content, str):
+            return {**message, "content": content.strip()}
+        if not isinstance(content, list):
+            return message
+        parts = [dict(part) if isinstance(part, dict) else part for part in content]
+        for order, strip in ((range(len(parts)), str.lstrip), (range(len(parts) - 1, -1, -1), str.rstrip)):
+            for i in order:
+                part = parts[i]
+                if not (isinstance(part, dict) and part.get("type") == "text"):
+                    break
+                part["text"] = strip(part["text"])
+                if part["text"]:
+                    break
+        return {**message, "content": parts}
+
     def _tool_result_text(self, content, separator: str = "") -> str:
         if isinstance(content, list) and separator:
             return separator.join(self._content_text([item]) for item in content)
@@ -299,6 +324,8 @@ class Renderer:
             (m["tools"] for m in messages if m.get("tools")), None
         )
         self._has_tools = bool(self._tools)
+        if self.template.trim_content:
+            messages = [self._trimmed(message) for message in messages]
         work_messages = self._preprocess_messages(messages)
         self._boundary_idx = self._find_history_boundary(work_messages)
         logger.debug(f"[Template] work_messages: {work_messages}")
@@ -769,6 +796,14 @@ class Renderer:
         return -1
 
     def _message_parts(self, message: Dict) -> Tuple[str, object, str]:
+        """A message's ``(reasoning, recorded effort level, content text)``,
+        with the reasoning trimmed when the template trims content."""
+        text, level, content = self._raw_message_parts(message)
+        if self.template.trim_content:
+            text = text.strip()
+        return text, level, content
+
+    def _raw_message_parts(self, message: Dict) -> Tuple[str, object, str]:
         """A message's ``(reasoning, recorded effort level, content text)``.
 
         ``reasoning_content`` is the canonical field and ``reasoning`` its common

@@ -207,6 +207,9 @@ class Template:
             ``require_object_arguments``, ``require_content``) also accepts ``strict``
             (default True); ``strict=False`` switches those checks off.
         aliases: The model's native names for shared arguments and message fields.
+        trim_content: Strip whitespace from both ends of every message's text
+            and of its reasoning, as templates that apply Jinja's ``|trim`` to
+            all content do (Qwen3.5 and later).
     """
 
     # The name of this template
@@ -272,6 +275,8 @@ class Template:
     arguments: List["Argument"] = None
     # Native names for shared arguments / message fields
     aliases: "Aliases" = None
+    # Strip whitespace around every message's text and reasoning
+    trim_content: bool = False
 
     ## vision part
     vision_start: str = None
@@ -805,6 +810,7 @@ class Template:
             extra_roles=deepcopy(self.extra_roles),
             arguments=deepcopy(self.arguments),
             aliases=deepcopy(self.aliases),
+            trim_content=self.trim_content,
             chat_template=self.chat_template,
         )
 

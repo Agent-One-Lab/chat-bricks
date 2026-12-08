@@ -103,6 +103,10 @@ class PerArgument:
         strings: ``"verbatim"`` writes string values as they are; ``"json"``
             JSON-quotes them like every other value.
         json: Encoding of non-string values.
+        scalars: How numbers, booleans and null are written. ``"json"``:
+            ``true`` / ``null``. ``"python"``: Python's ``str()`` (``True`` /
+            ``None``), as Jinja's ``|string`` filter writes them (Qwen3.5).
+            Objects and lists are always JSON.
         type_from: ``(tools, tool_name, key, value) -> str`` giving ``{type}``,
             for formats that write each argument's declared type.
 
@@ -117,10 +121,13 @@ class PerArgument:
     strings: str = "verbatim"
     json: Json = dataclasses.field(default_factory=Json)
     type_from: Optional[Callable[[Any, str, str, Any], str]] = None
+    scalars: str = "json"
 
     def __post_init__(self):
         if self.strings not in ("verbatim", "json"):
             raise ValueError("PerArgument.strings must be 'verbatim' or 'json'.")
+        if self.scalars not in ("json", "python"):
+            raise ValueError("PerArgument.scalars must be 'json' or 'python'.")
         if "{type}" in self.argument and self.type_from is None:
             raise ValueError("PerArgument uses {type} but no type_from is given.")
 
@@ -137,6 +144,12 @@ class PerArgument:
             is_string = isinstance(value, str)
             if is_string and self.strings == "verbatim":
                 text = value
+            elif (
+                not is_string
+                and self.scalars == "python"
+                and not isinstance(value, (dict, list, tuple))
+            ):
+                text = str(value)
             else:
                 text = self.json.dumps(value)
             values = dict(key=key, value=text, is_string="true" if is_string else "false")

@@ -12,6 +12,7 @@ from ..policies.k2 import K2ArgumentType, K2ToolPresentation
 from ..policies.k2 import official_template as k2_official_template
 from ..templates import Template
 from . import register_template
+from .qwen_templates import QWEN3_5_CHAT_TEMPLATE, QWEN3_6_CHAT_TEMPLATE
 
 register_template(
     Template(
@@ -173,6 +174,71 @@ register_template(
         chat_template="{%- if tools %}\n    {{- '<|im_start|>system\\n' }}\n    {%- if messages[0].role == 'system' %}\n        {{- messages[0].content + '\\n\\n' }}\n    {%- endif %}\n    {{- \"# Tools\\n\\nYou may call one or more functions to assist with the user query.\\n\\nYou are provided with function signatures within <tools></tools> XML tags:\\n<tools>\" }}\n    {%- for tool in tools %}\n        {{- \"\\n\" }}\n        {{- tool | tojson }}\n    {%- endfor %}\n    {{- \"\\n</tools>\\n\\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\\n<tool_call>\\n{\\\"name\\\": <function-name>, \\\"arguments\\\": <args-json-object>}\\n</tool_call><|im_end|>\\n\" }}\n{%- else %}\n    {%- if messages[0].role == 'system' %}\n        {{- '<|im_start|>system\\n' + messages[0].content + '<|im_end|>\\n' }}\n    {%- endif %}\n{%- endif %}\n{%- set ns = namespace(multi_step_tool=true, last_query_index=messages|length - 1) %}\n{%- for message in messages[::-1] %}\n    {%- set index = (messages|length - 1) - loop.index0 %}\n    {%- if ns.multi_step_tool and message.role == \"user\" and message.content is string and not(message.content.startswith('<tool_response>') and message.content.endswith('</tool_response>')) %}\n        {%- set ns.multi_step_tool = false %}\n        {%- set ns.last_query_index = index %}\n    {%- endif %}\n{%- endfor %}\n{%- for message in messages %}\n    {%- if message.content is string %}\n        {%- set content = message.content %}\n    {%- else %}\n        {%- set content = '' %}\n    {%- endif %}\n    {%- if (message.role == \"user\") or (message.role == \"system\" and not loop.first) %}\n        {{- '<|im_start|>' + message.role + '\\n' + content + '<|im_end|>' + '\\n' }}\n    {%- elif message.role == \"assistant\" %}\n        {%- set reasoning_content = '' %}\n        {%- if message.reasoning_content is string %}\n            {%- set reasoning_content = message.reasoning_content %}\n        {%- else %}\n            {%- if '</think>' in content %}\n                {%- set reasoning_content = content.split('</think>')[0].rstrip('\\n').split('<think>')[-1].lstrip('\\n') %}\n                {%- set content = content.split('</think>')[-1].lstrip('\\n') %}\n            {%- endif %}\n        {%- endif %}\n        {%- if loop.index0 > ns.last_query_index %}\n            {%- if loop.last or (not loop.last and reasoning_content) %}\n                {{- '<|im_start|>' + message.role + '\\n<think>\\n' + reasoning_content.strip('\\n') + '\\n</think>\\n\\n' + content.lstrip('\\n') }}\n            {%- else %}\n                {{- '<|im_start|>' + message.role + '\\n' + content }}\n            {%- endif %}\n        {%- else %}\n            {{- '<|im_start|>' + message.role + '\\n' + content }}\n        {%- endif %}\n        {%- if message.tool_calls %}\n            {%- for tool_call in message.tool_calls %}\n                {%- if (loop.first and content) or (not loop.first) %}\n                    {{- '\\n' }}\n                {%- endif %}\n                {%- if tool_call.function %}\n                    {%- set tool_call = tool_call.function %}\n                {%- endif %}\n                {{- '<tool_call>\\n{\"name\": \"' }}\n                {{- tool_call.name }}\n                {{- '\", \"arguments\": ' }}\n                {%- if tool_call.arguments is string %}\n                    {{- tool_call.arguments }}\n                {%- else %}\n                    {{- tool_call.arguments | tojson }}\n                {%- endif %}\n                {{- '}\\n</tool_call>' }}\n            {%- endfor %}\n        {%- endif %}\n        {{- '<|im_end|>\\n' }}\n    {%- elif message.role == \"tool\" %}\n        {%- if loop.first or (messages[loop.index0 - 1].role != \"tool\") %}\n            {{- '<|im_start|>user' }}\n        {%- endif %}\n        {{- '\\n<tool_response>\\n' }}\n        {{- content }}\n        {{- '\\n</tool_response>' }}\n        {%- if loop.last or (messages[loop.index0 + 1].role != \"tool\") %}\n            {{- '<|im_end|>\\n' }}\n        {%- endif %}\n    {%- endif %}\n{%- endfor %}\n{%- if add_generation_prompt %}\n    {{- '<|im_start|>assistant\\n' }}\n    {%- if enable_thinking is defined and enable_thinking is false %}\n        {{- '<think>\\n\\n</think>\\n\\n' }}\n    {%- endif %}\n{%- endif %}",
     )
 )
+
+# Qwen3.5 and Qwen3.6: tools listed before the system text, calls written as
+# `<function=name>` with one `<parameter=key>` per argument, every message's
+# content trimmed. The two differ in how non-string argument values are
+# written (3.5: Python `str()`, e.g. `True`; 3.6: JSON, e.g. `true`).
+_QWEN3_5_CALL_INSTRUCTIONS = (
+    "\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n"
+    "<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n"
+    "</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\n"
+    "that can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\n"
+    "Reminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> "
+    "block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be "
+    "specified\n- You may provide optional reasoning for your function call in natural language "
+    "BEFORE the function call, but NOT after\n- If there is no function call available, answer the "
+    "question like normal with your current knowledge and do not tell the user about function "
+    "calls\n</IMPORTANT>"
+)
+
+
+def _qwen3_5_family(name: str, scalars: str, chat_template: str) -> Template:
+    return Template(
+        name=name,
+        system_template="<|im_start|>system\n{tools}{system_message}<|im_end|>\n",
+        tools_template=(
+            "# Tools\n\nYou have access to the following functions:\n\n<tools>\n{tools}\n</tools>"
+            + _QWEN3_5_CALL_INSTRUCTIONS
+        ),
+        user_template="<|im_start|>user\n{content}<|im_end|>\n",
+        assistant_template="<|im_start|>assistant\n{think_block}{content}{tool_calls}<|im_end|>\n",
+        generation_prompt="<|im_start|>assistant\n{think_prefill}",
+        trim_content=True,
+        reasoning=ReasoningPolicy(
+            think_block="<think>\n{reasoning_content}\n</think>\n\n",
+            off="<think>\n\n</think>\n\n",
+            history=Drop(),
+            turns_follow="message",
+            inline_tags=("<think>", "</think>"),
+            strip="\n",
+        ),
+        tool_policy=ToolPolicy(formatter=JsonQwenFormatter(ensure_ascii=False)),
+        tool_call_policy=ToolCallPolicy(
+            tool_call="<tool_call>\n<function={name}>\n{arguments}</function>\n</tool_call>",
+            separator="\n",
+            after_content="\n\n",
+            arguments=PerArgument(
+                argument="<parameter={key}>\n{value}\n</parameter>\n", scalars=scalars
+            ),
+        ),
+        observations_template="<|im_start|>user{observations}<|im_end|>\n",
+        single_observation_template="\n<tool_response>\n{observation}\n</tool_response>",
+        vision_start="<|vision_start|>",
+        vision_end="<|vision_end|>",
+        image_token="<|image_pad|>",
+        video_token="<|video_pad|>",
+        stop_words=["<|im_end|>"],
+        system_policy=SystemPolicy(
+            use_system_without_system_message=False,
+            system_message_with_tools="\n\n{system_message}",
+        ),
+        chat_template=chat_template,
+    )
+
+
+register_template(_qwen3_5_family("qwen3.5", "python", QWEN3_5_CHAT_TEMPLATE))
+register_template(_qwen3_5_family("qwen3.6", "json", QWEN3_6_CHAT_TEMPLATE))
 
 register_template(
     Template(
