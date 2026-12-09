@@ -142,6 +142,12 @@ class ReasoningPolicy:
             reasoning gets its block; a turn without gets ``off`` if it is the
             last message of the conversation and nothing otherwise.
             ``enable_thinking`` then only chooses the generation prefill.
+        empty_think_block: With ``past_thinking_from="message"``, which turns
+            without reasoning get an empty think block (``off``).
+            ``"last_turn"``: only the last message of the conversation; the
+            others get nothing (Qwen3). ``"every_turn"``: every turn whose
+            reasoning ``history`` keeps (Qwen3.5 and later). Must be left
+            unset with ``past_thinking_from="argument"``.
         inline_tags: ``(open, close)`` tags to look for in a message's content
             when it has no reasoning field; the text between them is taken as
             its reasoning and removed from the content.
@@ -164,6 +170,7 @@ class ReasoningPolicy:
     prefill: Optional[str] = None
     default_enable_thinking: bool = True
     past_thinking_from: str = "argument"
+    empty_think_block: Optional[str] = None
     inline_tags: Optional[Tuple[str, str]] = None
     strip: str = ""
     require_reasoning: bool = False
@@ -180,6 +187,17 @@ class ReasoningPolicy:
             raise TemplateArgumentError("past_thinking_from must be 'argument' or 'message'.")
         if self.past_thinking_from == "message" and self.off is None:
             raise TemplateArgumentError("past_thinking_from='message' needs an `off` form.")
+        if self.past_thinking_from == "argument":
+            if self.empty_think_block is not None:
+                raise TemplateArgumentError(
+                    "empty_think_block applies only with past_thinking_from='message'."
+                )
+        elif self.empty_think_block is None:
+            self.empty_think_block = "last_turn"
+        elif self.empty_think_block not in ("last_turn", "every_turn"):
+            raise TemplateArgumentError(
+                "empty_think_block must be 'last_turn' or 'every_turn'."
+            )
         if self.think_block.count(REASONING_PLACEHOLDER) != 1:
             raise TemplateArgumentError(
                 f"think_block must contain {REASONING_PLACEHOLDER} exactly once: "
@@ -302,7 +320,9 @@ class ReasoningPolicy:
                 return DROPPED
             if has_reasoning:
                 return SHOWN
-            return OFF if is_last else DROPPED
+            if is_last or self.empty_think_block == "every_turn":
+                return OFF
+            return DROPPED
         if not arguments["enable_thinking"]:
             return OFF
         if self.drops_history(arguments, has_tools) and before_boundary:

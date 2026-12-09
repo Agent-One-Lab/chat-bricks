@@ -210,6 +210,7 @@ def _qwen3_5_family(name: str, scalars: str, chat_template: str) -> Template:
             off="<think>\n\n</think>\n\n",
             history=Drop(),
             past_thinking_from="message",
+            empty_think_block="every_turn",
             inline_tags=("<think>", "</think>"),
             strip="\n",
         ),

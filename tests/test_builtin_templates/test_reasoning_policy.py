@@ -268,3 +268,74 @@ def test_copy_keeps_reasoning_arguments_and_aliases():
 def test_jinja_export_is_refused_for_now():
     with pytest.raises(NotImplementedError):
         tagged_template().jinja_template()
+
+
+# --- Empty think blocks when past turns follow the message --------------------
+
+
+def message_template(**reasoning):
+    """A template whose past turns follow the message (Qwen style)."""
+    return Template(
+        name="toy-message",
+        user_template="<user>{content}<end>",
+        assistant_template="<assistant>{think_block}{content}<end>",
+        generation_prompt="<assistant>{think_prefill}",
+        stop_words=["<end>"],
+        reasoning=ReasoningPolicy(
+            think_block="<think>{reasoning_content}</think>",
+            off="<think></think>",
+            history=Drop(),
+            past_thinking_from="message",
+            **reasoning,
+        ),
+    )
+
+
+NO_REASONING = [
+    USER,
+    {"role": "assistant", "content": "a1"},
+    {"role": "user", "content": "Q2"},
+    {"role": "assistant", "content": "a2"},
+    {"role": "assistant", "content": "a3"},
+]
+HEAD = "<user>Q<end><assistant>a1<end><user>Q2<end>"
+
+
+def test_last_turn_is_the_default():
+    assert message_template().reasoning.empty_think_block == "last_turn"
+    prompt = Chat(message_template(), NO_REASONING).prompt()
+    assert prompt == HEAD + "<assistant>a2<end><assistant><think></think>a3<end>"
+
+
+def test_every_turn_after_the_last_user_message_gets_an_empty_block():
+    prompt = Chat(message_template(empty_think_block="every_turn"), NO_REASONING).prompt()
+    assert prompt == (
+        HEAD + "<assistant><think></think>a2<end><assistant><think></think>a3<end>"
+    )
+
+
+def test_every_turn_with_preserve_thinking_reaches_the_whole_history():
+    prompt = Chat(message_template(empty_think_block="every_turn"), NO_REASONING).prompt(
+        preserve_thinking=True
+    )
+    assert prompt == (
+        "<user>Q<end><assistant><think></think>a1<end><user>Q2<end>"
+        "<assistant><think></think>a2<end><assistant><think></think>a3<end>"
+    )
+
+
+def test_turn_with_reasoning_keeps_its_block_under_every_turn():
+    messages = NO_REASONING[:3] + [{"role": "assistant", "content": "a2", "reasoning_content": "r"}]
+    prompt = Chat(message_template(empty_think_block="every_turn"), messages).prompt()
+    assert prompt == HEAD + "<assistant><think>r</think>a2<end>"
+
+
+def test_empty_think_block_needs_past_thinking_from_message():
+    with pytest.raises(TemplateArgumentError, match="only with past_thinking_from='message'"):
+        ReasoningPolicy(think_block="<think>{reasoning_content}</think>", off="<think></think>",
+                        empty_think_block="every_turn")
+
+
+def test_empty_think_block_rejects_unknown_values():
+    with pytest.raises(TemplateArgumentError, match="'last_turn' or 'every_turn'"):
+        message_template(empty_think_block="always")
