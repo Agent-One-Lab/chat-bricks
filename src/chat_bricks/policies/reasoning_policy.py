@@ -134,7 +134,8 @@ class ReasoningPolicy:
             that hand the model nothing and let it open the block itself set
             ``prefill=""``.
         default_enable_thinking: Value of ``enable_thinking`` when not passed.
-        turns_follow: What decides how a past turn's think block is written.
+        past_thinking_from: Where a past turn's thinking comes from, that is, what
+            decides how its think block is written.
             ``"argument"``: ``enable_thinking`` does (thinking off writes ``off``
             in every turn and ignores stored reasoning). ``"message"``: the
             message does, whatever ``enable_thinking`` says: a turn with
@@ -162,7 +163,7 @@ class ReasoningPolicy:
     effort: Optional[Effort] = None
     prefill: Optional[str] = None
     default_enable_thinking: bool = True
-    turns_follow: str = "argument"
+    past_thinking_from: str = "argument"
     inline_tags: Optional[Tuple[str, str]] = None
     strip: str = ""
     require_reasoning: bool = False
@@ -175,10 +176,10 @@ class ReasoningPolicy:
             raise TemplateArgumentError(
                 "default_preserve_thinking=False needs a Drop history."
             )
-        if self.turns_follow not in ("argument", "message"):
-            raise TemplateArgumentError("turns_follow must be 'argument' or 'message'.")
-        if self.turns_follow == "message" and self.off is None:
-            raise TemplateArgumentError("turns_follow='message' needs an `off` form.")
+        if self.past_thinking_from not in ("argument", "message"):
+            raise TemplateArgumentError("past_thinking_from must be 'argument' or 'message'.")
+        if self.past_thinking_from == "message" and self.off is None:
+            raise TemplateArgumentError("past_thinking_from='message' needs an `off` form.")
         if self.think_block.count(REASONING_PLACEHOLDER) != 1:
             raise TemplateArgumentError(
                 f"think_block must contain {REASONING_PLACEHOLDER} exactly once: "
@@ -281,7 +282,7 @@ class ReasoningPolicy:
     def drops_history(self, arguments: Dict[str, Any], has_tools: bool) -> bool:
         """Whether earlier turns lose their reasoning under these arguments."""
         return (
-            (arguments["enable_thinking"] or self.turns_follow == "message")
+            (arguments["enable_thinking"] or self.past_thinking_from == "message")
             and isinstance(self.history, Drop)
             and not arguments["preserve_thinking"]
             and not (self.history.unless_tools and has_tools)
@@ -296,7 +297,7 @@ class ReasoningPolicy:
         is_last: bool = False,
     ) -> str:
         """Which of the three forms an assistant turn's think block takes."""
-        if self.turns_follow == "message":
+        if self.past_thinking_from == "message":
             if self.drops_history(arguments, has_tools) and before_boundary:
                 return DROPPED
             if has_reasoning:
