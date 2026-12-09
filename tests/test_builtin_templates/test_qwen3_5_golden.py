@@ -84,9 +84,6 @@ def test_raw_render_matches_official_template(item):
 # ---------------------------------------------------------------------------
 # Token ids: element-wise tokenization against tokenizing the official text.
 # Downloads each tokenizer from Hugging Face; skipped when that fails (offline).
-# chat-bricks needs a processor to tokenize with any vision template, even for
-# text-only conversations, so this uses a text-only copy of each template
-# (same text for conversations without images).
 # ---------------------------------------------------------------------------
 TOKENIZERS = {"qwen3.5": "Qwen/Qwen3.5-9B", "qwen3.6": "Qwen/Qwen3.6-27B"}
 TEXT_CASES = [
@@ -94,25 +91,6 @@ TEXT_CASES = [
     for model, case in CASES
     if not any(isinstance(m.get("content"), list) for m in case["messages"])
 ]
-
-
-@pytest.fixture(scope="module")
-def text_only():
-    import dataclasses
-
-    from chat_bricks.registry import register_template
-
-    names = {}
-    for model in MODELS:
-        name = f"{model}-text-only-test"
-        register_template(
-            dataclasses.replace(
-                get_template(model), name=name,
-                image_token=None, video_token=None, vision_start=None, vision_end=None,
-            )
-        )
-        names[model] = name
-    return names
 
 
 @pytest.fixture(scope="module")
@@ -128,13 +106,13 @@ def tokenizers():
 
 
 @pytest.mark.parametrize("item", TEXT_CASES, ids=[_id(item) for item in TEXT_CASES])
-def test_token_ids_match_official_text(item, tokenizers, text_only):
+def test_token_ids_match_official_text(item, tokenizers):
     from chat_bricks.utils import tokenize_conversation
 
     model, case = item
     tokenizer = tokenizers[model]
     out = tokenize_conversation(
-        copy.deepcopy(case["messages"]), tokenizer, text_only[model], max_length=None,
+        copy.deepcopy(case["messages"]), tokenizer, model, max_length=None,
         tools=case["tools"], add_generation_prompt=case["add_generation_prompt"],
         return_tensors=None, on_prefill_mismatch="ignore", **case["kwargs"],
     )
@@ -142,3 +120,12 @@ def test_token_ids_match_official_text(item, tokenizers, text_only):
     if out["input_ids"] != official:
         _check(tokenizer.decode(out["input_ids"]), case["output"])
         assert out["input_ids"] == official
+
+
+def test_image_without_processor_raises(tokenizers):
+    """Text-only conversations need no processor (above); one with an image does."""
+    from chat_bricks.utils import tokenize_conversation
+
+    messages = [{"role": "user", "content": [{"type": "image", "image": "x.png"}, {"type": "text", "text": "hi"}]}]
+    with pytest.raises(ValueError, match="Processor is required"):
+        tokenize_conversation(messages, tokenizers["qwen3.5"], "qwen3.5", max_length=None, return_tensors=None)

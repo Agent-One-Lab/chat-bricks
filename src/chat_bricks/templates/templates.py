@@ -532,7 +532,9 @@ class Template:
             tools: The list of tools
             skills: Optional list of skill objects to render into the system prompt.
             add_generation_prompt: Whether to add the generation prefix
-            processor: The processor for vision templates
+            processor: The processor for vision templates. Needed only when a
+                message holds an image or video; text-only conversations are
+                tokenized without it, even with a vision template.
             on_prefill_mismatch: What to do when a trained assistant turn does not
                 start where the generation prompt ends under the arguments in use
                 (e.g. a turn without reasoning tokenized with thinking on):
@@ -541,10 +543,18 @@ class Template:
         Returns:
             inputs: The dictionary of input ids, attention mask, labels, and action mask
         """
-        if processor is None and self.supports_vision():
-            raise ValueError(f"Processor is required for vision templates: {self.name}")
-
+        use_vision = False
         if self.supports_vision():
+            from ..utils import extract_vision_inputs_from_messages
+
+            images, videos = extract_vision_inputs_from_messages(messages)
+            use_vision = bool(images or videos)
+        if use_vision and processor is None:
+            raise ValueError(
+                f"Processor is required for conversations with images or videos: {self.name}"
+            )
+
+        if use_vision:
             # Use vision-aware encoding with proper alignment
             return self._encode_with_vision_processor(
                 messages,
