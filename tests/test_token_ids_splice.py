@@ -217,7 +217,30 @@ def test_truncated_generation_gets_terminator(template, tokenizer):
     assert _sublist_index(out["input_ids"], no_eos) != -1
     # ...and a terminator was appended right after them (turn is closed).
     j = _sublist_index(out["input_ids"], no_eos)
-    assert out["input_ids"][j + len(no_eos)] == IM_END
+    end = j + len(no_eos)
+    assert out["input_ids"][end] == IM_END
+    # The sampled ids are trained; the appended terminator is context, because
+    # the model did not choose to stop there.
+    assert out["action_mask"][j:end] == [1] * len(no_eos)
+    assert out["action_mask"][end] == 0
+    assert out["labels"][end] == -100
+    assert not any(out["action_mask"][end:])
+
+
+@pytest.mark.parametrize("template", [HF_TEMPLATE, BASE_TEMPLATE])
+def test_complete_generation_trains_its_own_terminator(template, tokenizer):
+    content = "<think>short</think>done"
+    with_eos = _gen_ids(content, tokenizer, eos=True)
+    ids_msgs = [
+        {"role": "user", "content": "s"},
+        {"role": "assistant", "content": content, "token_ids": with_eos},
+    ]
+    out = _tok_one(ids_msgs, template, tokenizer)
+    j = _sublist_index(out["input_ids"], with_eos)
+    end = j + len(with_eos) - 1
+    assert out["input_ids"][end] == IM_END
+    assert out["action_mask"][end] == 1
+    assert out["labels"][end] == IM_END
 
 
 # --------------------------------------------------------------------------- #

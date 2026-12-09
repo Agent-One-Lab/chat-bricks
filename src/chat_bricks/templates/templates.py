@@ -89,12 +89,17 @@ def _encode_element_with_token_ids(tokenizer, element: str, entry):
       eos) we append the whole trailing so the turn is still terminated. No
       terminator *string* is ever hardcoded — it is identified purely by id.
 
+    Returns ``(ids, context_tail)``. ``context_tail`` is the number of ids at the
+    end that are context even when the element is trained: for a cut-off sample
+    it covers the terminator (and glue) appended here, which the model never
+    chose to emit and so must not be trained on. It is 0 otherwise.
+
     When ``entry`` is None (every non-assistant / glue element, and assistant
-    turns without generated ids) this is exactly the old behaviour:
+    turns without generated ids) the ids are exactly
     ``tokenizer.encode(element, add_special_tokens=False)``.
     """
     if entry is None:
-        return tokenizer.encode(element, add_special_tokens=False)
+        return tokenizer.encode(element, add_special_tokens=False), 0
 
     token_ids, leading, trailing = entry
     token_ids = list(token_ids)
@@ -103,14 +108,28 @@ def _encode_element_with_token_ids(tokenizer, element: str, entry):
     # cached lists are never mutated.
     cur = _glue_ids(tokenizer, leading) + token_ids
     trailing_ids = _glue_ids(tokenizer, trailing)
+    context_tail = 0
     if trailing_ids:
         if token_ids and token_ids[-1] == trailing_ids[0]:
             # Generated ids already carry the terminator -> append glue only.
             cur = cur + trailing_ids[1:]
         else:
-            # Truncated generation (no terminator) -> append terminator + glue.
+            # Truncated generation (no terminator) -> append terminator + glue so
+            # the conversation stays well formed, but as context: the model did
+            # not choose to stop here.
             cur = cur + trailing_ids
-    return cur
+            context_tail = len(trailing_ids)
+    return cur, context_tail
+
+
+def _extend_with_element(input_ids, attention_mask, labels, action_mask, ids, masked, context_tail):
+    """Append one element's ids with its labels; the last ``context_tail`` ids of
+    a trained element are context."""
+    trained = 0 if masked else len(ids) - context_tail
+    input_ids.extend(ids)
+    attention_mask.extend([1] * len(ids))
+    labels.extend(ids[:trained] + [-100] * (len(ids) - trained))
+    action_mask.extend([1] * trained + [0] * (len(ids) - trained))
 
 
 def _is_jinja_template_error(error: Exception) -> bool:
@@ -618,15 +637,10 @@ class Template:
                 action_mask.append(0)
 
         for element, mask_flag, entry in zip(elements, mask_flags, element_token_ids):
-            cur_input_ids = _encode_element_with_token_ids(tokenizer, element, entry)
-            input_ids.extend(cur_input_ids)
-            attention_mask.extend([1] * len(cur_input_ids))
-            if mask_flag:
-                labels.extend([-100] * len(cur_input_ids))
-                action_mask.extend([0] * len(cur_input_ids))
-            else:
-                labels.extend(cur_input_ids)
-                action_mask.extend([1] * len(cur_input_ids))
+            cur_input_ids, context_tail = _encode_element_with_token_ids(tokenizer, element, entry)
+            _extend_with_element(
+                input_ids, attention_mask, labels, action_mask, cur_input_ids, mask_flag, context_tail
+            )
         inputs = dict(
             input_ids=input_ids,
             attention_mask=attention_mask,
@@ -1007,17 +1021,11 @@ class HFTemplate(Template):
         # Tokenize each element separately (same as base Template), splicing
         # generated ids for assistant content elements when present.
         for element, mask_flag, entry in zip(elements, mask_flags, element_token_ids):
-            cur_input_ids = _encode_element_with_token_ids(tokenizer_to_use, element, entry)
-            input_ids.extend(cur_input_ids)
-            attention_mask.extend([1] * len(cur_input_ids))
-            if mask_flag:
-                # mask_flag=True means non-assistant, so mask it
-                labels.extend([-100] * len(cur_input_ids))
-                action_mask.extend([0] * len(cur_input_ids))
-            else:
-                # mask_flag=False means assistant, so don't mask it
-                labels.extend(cur_input_ids)
-                action_mask.extend([1] * len(cur_input_ids))
+            cur_input_ids, context_tail = _encode_element_with_token_ids(tokenizer_to_use, element, entry)
+            # mask_flag=True means non-assistant, so it is masked
+            _extend_with_element(
+                input_ids, attention_mask, labels, action_mask, cur_input_ids, mask_flag, context_tail
+            )
 
         inputs = dict(
             input_ids=input_ids,
