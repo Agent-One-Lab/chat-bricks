@@ -328,7 +328,6 @@ class Renderer:
             messages = [self._trimmed(message) for message in messages]
         work_messages = self._preprocess_messages(messages)
         self._boundary_idx = self._find_history_boundary(work_messages)
-        logger.debug(f"[Template] work_messages: {work_messages}")
         work_messages, tools_raw, tools_block, insert_tools_idx = self._insert_tools(
             work_messages, tools
         )

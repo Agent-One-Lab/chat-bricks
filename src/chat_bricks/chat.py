@@ -56,7 +56,6 @@ class Chat:
         self.ignore_tool_calls = ignore_tool_calls
         self.use_token_ids = use_token_ids
         self.messages = self.preprocess_messages(messages)
-        logger.debug(f"[chat-bricks/Chat] Messages: {self.messages}")
         self.tokenizer = tokenizer
         self.tools = tools
         self.skills = skills

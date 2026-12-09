@@ -668,7 +668,6 @@ class Template:
 
         logger.debug(f"[Template] images: {len(images)}")
         logger.debug(f"[Template] videos: {len(videos)}")
-        logger.debug(f"[Template] messages: {messages}")
 
         # Use vision processor with alignment support
         return vision_processor.process_for_llm(
@@ -697,7 +696,6 @@ class Template:
         from ..utils.vision import open_image_from_any
 
         vision_inputs = defaultdict(list)
-        logger.debug(f"[Template] get_vision_inputs: messages: {messages}")
         for message in messages:
             content = message["content"]
             if content is None or isinstance(content, str):
