@@ -74,7 +74,7 @@ If a template has no `skills_template`, passing `skills=` is a silent no-op — 
 
 ## Custom skill format
 
-Use `SkillPolicy` to change the per-entry format or the joiner:
+Use `SkillPolicy` to change the per-entry format or the separator between entries:
 
 ```python
 from chat_bricks import Template
@@ -82,7 +82,7 @@ from chat_bricks.policies import SkillPolicy
 
 policy = SkillPolicy(
     single_skill_template="* {name} :: {description}",
-    joiner="\n",
+    separator="\n",
 )
 
 template = Template(

@@ -5,7 +5,7 @@
 
 Chat Bricks is a chat-template toolkit for LLM/VLM training and inference, built on two ideas:
 
-1. **A template is a composition** of small, typed parts — system/user/assistant blocks, section templates (`{tools}`, `{skills}`), policies, formatters, content processors, joiners. Swap any of them without rewriting Jinja.
+1. **A template is a composition** of small, typed parts — system/user/assistant blocks, section templates (`{tools}`, `{skills}`), policies, formatters, content processors, separators. Swap any of them without rewriting Jinja.
 2. **A template should be verifiable** — rendering is checked byte-for-byte against the model's official `apply_chat_template` output, and `chat.tokenize(...)` returns per-token `labels` and `action_mask` ready to drop into an SFT or RL loss.
 
 ## A quick taste
@@ -26,7 +26,7 @@ template = Template(
     assistant_template="<|im_start|>assistant\n{content}<|im_end|>\n",
     tool_policy=ToolPolicy(
         placement=ToolPlacement.SYSTEM,
-        formatter=JsonIndentedFormatter(indent=2, joiner="\n\n"),
+        formatter=JsonIndentedFormatter(indent=2, tool_separator="\n\n"),
     ),
     stop_words=["<|im_end|>"],
 )
@@ -119,7 +119,7 @@ Want to **see** the mask? Use `chat.prompt_with_mask()` to print the prompt with
 
 - Typed bricks: `Template`, `ToolPolicy`, `SystemPolicy`, `SkillPolicy`, `GlobalPolicy`.
 - Pluggable `ToolFormatter` (Qwen-style, JSON variants, YAML, custom) — swap conventions without touching Jinja.
-- Two-pass section system: `{tools}` / `{skills}` placeholders, wrapper templates, per-item templates with joiners. Add a new section type in a few lines.
+- Two-pass section system: `{tools}` / `{skills}` placeholders, wrapper templates, per-item templates with separators. Add a new section type in a few lines.
 - Content processors for per-section transforms (truncate descriptions, filter tools by category, inject env metadata, Llama-3.2-style date stamping).
 - Export to Jinja via `template.jinja_template()` for HF `tokenizer.chat_template` compatibility.
 

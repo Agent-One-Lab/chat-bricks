@@ -50,7 +50,7 @@ variant = base.copy()
 variant.name = "qwen2.5-pretty-tools"
 variant.tool_policy = ToolPolicy(
     placement=ToolPlacement.SYSTEM,
-    formatter=JsonIndentedFormatter(indent=2, joiner="\n\n"),
+    formatter=JsonIndentedFormatter(indent=2, tool_separator="\n\n"),
 )
 
 chat = Chat(template=variant, messages=messages, tools=tools)
@@ -63,7 +63,7 @@ Available built-in formatters:
 - `JsonMinifiedFormatter` — single line, no whitespace
 - `JsonIndentedFormatter` — pretty-printed (used by some Mistral variants)
 - `JsonCompactFormatter` — whole catalogue as one JSON array
-- `JsonFormatterNoBreakLine` — no joiner between objects
+- `JsonFormatterNoBreakLine` — no separator between objects
 - `YamlFormatter` — requires `pyyaml` extra
 
 ## Writing a custom formatter

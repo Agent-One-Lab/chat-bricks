@@ -4,7 +4,7 @@ Covers the four states (none / tools-only / skills-only / both), object vs dict
 skill entries, custom ``single_skill_template``, and that a template without a
 ``skills_template`` ignores the ``skills=`` argument cleanly.
 
-Also covers SkillPolicy customisation (content_processor, joiner), Chat.prompt_with_mask
+Also covers SkillPolicy customisation (content_processor, separator), Chat.prompt_with_mask
 threading skills through, a thinking template + skills, HFTemplate's accept-and-ignore
 contract, and that Template.copy() preserves skill-related fields.
 """
@@ -190,20 +190,20 @@ def test_skill_policy_content_processor_runs_per_entry():
     assert out == "- a: FIRST\n- b: SECOND"
 
 
-def test_skill_policy_custom_joiner_rendered_in_prompt():
-    """A non-default joiner on SkillPolicy should appear in the rendered block."""
+def test_skill_policy_custom_separator_rendered_in_prompt():
+    """A non-default separator on SkillPolicy should appear in the rendered block."""
     register_template(
         Template(
-            name="qwen-skills-comma-joiner",
+            name="qwen-skills-comma-separator",
             system_template="<|im_start|>system\n{system_message}{skills}<|im_end|>\n",
             skills_template="\n<skills>{skills}</skills>",
             user_template="<|im_start|>user\n{content}<|im_end|>\n",
             assistant_template="<|im_start|>assistant\n{content}<|im_end|>\n",
             stop_words=["<|im_end|>"],
-            skill_policy=SkillPolicy(joiner=" | "),
+            skill_policy=SkillPolicy(separator=" | "),
         )
     )
-    prompt = Chat("qwen-skills-comma-joiner", SYSTEM_MESSAGES, skills=SKILLS).prompt()
+    prompt = Chat("qwen-skills-comma-separator", SYSTEM_MESSAGES, skills=SKILLS).prompt()
     # Two entries joined by " | " should land between the wrapping tags
     assert "<skills>- add-numbers: Adds two integers. | - word-count: Counts words in text.</skills>" in prompt
 
@@ -305,7 +305,7 @@ def test_template_copy_preserves_skill_fields():
         user_template="<|im_start|>user\n{content}<|im_end|>\n",
         assistant_template="<|im_start|>assistant\n{content}<|im_end|>\n",
         stop_words=["<|im_end|>"],
-        skill_policy=SkillPolicy(joiner="; "),
+        skill_policy=SkillPolicy(separator="; "),
     )
     copied = original.copy()
     assert copied.skills_template == original.skills_template
@@ -313,6 +313,6 @@ def test_template_copy_preserves_skill_fields():
     # Policy must be deep-copied, not aliased — mutating the copy should not
     # touch the original.
     assert copied.skill_policy is not original.skill_policy
-    assert copied.skill_policy.joiner == "; "
-    copied.skill_policy.joiner = "!"
-    assert original.skill_policy.joiner == "; "
+    assert copied.skill_policy.separator == "; "
+    copied.skill_policy.separator = "!"
+    assert original.skill_policy.separator == "; "

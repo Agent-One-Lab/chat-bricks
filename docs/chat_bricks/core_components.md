@@ -163,7 +163,7 @@ ToolPlacement.LAST_USER
 
 # Skill row template (default: "- {name}: {description}")
 from chat_bricks.policies import SkillPolicy
-SkillPolicy(single_skill_template="* {name} :: {description}", joiner="\n")
+SkillPolicy(single_skill_template="* {name} :: {description}", separator="\n")
 ```
 
 **3. Vision Process**

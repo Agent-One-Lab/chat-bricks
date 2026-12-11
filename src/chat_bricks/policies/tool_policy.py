@@ -5,6 +5,7 @@ from typing import Dict  # Added for content processor typing
 from typing import Any, Callable, List, Tuple
 
 from ..constants import ToolPlacement
+from ._deprecation import _UNSET, renamed, renamed_property
 
 
 # Convert ToolFormatter into an abstract base class
@@ -72,36 +73,44 @@ class ToolMainContentProcessor(ToolContentProcessor):
 
 # Make JsonFormatter inherit the ToolFormatter base class
 class JsonFormatter(ToolFormatter):
-    """General JSON formatter with configurable indent, separators, and joiner."""
+    """General JSON formatter with configurable indent, JSON separators and tool separator."""
 
     def __init__(
         self,
         *,
         indent: int | None = None,
-        separators: Tuple[str, str] | None = None,
-        joiner: str = "\n",
+        json_separators: Tuple[str, str] | None = _UNSET,
+        tool_separator: str = _UNSET,
         format_as_list: bool = False,
         content_processor: ToolContentProcessor = None,
         ensure_ascii: bool = True,
+        separators=_UNSET,
+        joiner=_UNSET,
     ):
         """Create a new JsonFormatter.
 
         Args:
             indent: Indentation level passed to ``json.dumps``. ``None`` means no pretty-print.
-            separators: Custom separators passed to ``json.dumps``; useful for minification.
-            joiner: String used to join per-tool JSON strings when ``format_as_list`` is *False*.
+            json_separators: The ``(item_separator, key_separator)`` pair passed to
+                ``json.dumps`` as ``separators``: the punctuation inside each tool's
+                JSON, e.g. ``(",", ":")`` for minified output. ``None``: json's default.
+            tool_separator: Text between the tools' JSON strings when
+                ``format_as_list`` is *False*. Default ``"\n"``.
             format_as_list: If *True*, the entire ``tools`` list is serialised in a single
-                ``json.dumps`` call, ignoring ``joiner``. This is handy when the target
+                ``json.dumps`` call, ignoring ``tool_separator``. This is handy when the target
                 model expects a single JSON array instead of multiple individual objects.
             content_processor: Optional callable applied to each individual tool dictionary
                 before serialisation. Defaults to the identity function.
             ensure_ascii: Passed to ``json.dumps``. ``False`` writes non-ASCII
                 characters as they are instead of ``\\uXXXX`` escapes.
+            separators: Deprecated name of ``json_separators``.
+            joiner: Deprecated name of ``tool_separator``.
         """
+        owner = type(self).__name__
         self.ensure_ascii = ensure_ascii
         self.indent = indent
-        self.separators = separators
-        self.joiner = joiner
+        self.json_separators = renamed(owner, "separators", "json_separators", separators, json_separators, None)
+        self.tool_separator = renamed(owner, "joiner", "tool_separator", joiner, tool_separator, "\n")
         self.format_as_list = format_as_list
 
     def format(self, tools: List[Dict]) -> str:  # noqa: D401
@@ -112,33 +121,33 @@ class JsonFormatter(ToolFormatter):
 
         Returns:
             A string representation of the tools, formatted according to the
-            given ``indent``/``separators`` and concatenated with ``joiner``.
+            given ``indent``/``json_separators`` and concatenated with ``tool_separator``.
         """
-        # For string tools, we just join them with the joiner
+        # For string tools, we just join them with the tool separator
         if all(isinstance(tool, str) for tool in tools):
-            return self.joiner.join(tools)
+            return self.tool_separator.join(tools)
 
-        if self.indent is None and self.separators == (",", ":"):
+        if self.indent is None and self.json_separators == (",", ":"):
             sort_keys = True
         else:
             sort_keys = False
 
         if self.format_as_list:
-            # Serialize the whole list in one go – joiner is irrelevant in this mode.
+            # Serialize the whole list in one go – tool_separator is irrelevant in this mode.
             return json.dumps(
                 tools,
                 indent=self.indent,
-                separators=self.separators,
+                separators=self.json_separators,
                 sort_keys=sort_keys,
                 ensure_ascii=self.ensure_ascii,
             )
 
         # Default behaviour: dump each tool individually then concatenate.
-        return self.joiner.join(
+        return self.tool_separator.join(
             json.dumps(
                 t,
                 indent=self.indent,
-                separators=self.separators,
+                separators=self.json_separators,
                 sort_keys=sort_keys,
                 ensure_ascii=self.ensure_ascii,
             )
@@ -148,12 +157,12 @@ class JsonFormatter(ToolFormatter):
     # ------------------------------------------------------------------
     # Jinja support
     # ------------------------------------------------------------------
-    def _escape_joiner(self, joiner: str) -> str:  # local helper
-        """Return *joiner* escaped so it is safe inside a single‐quoted Jinja
+    def _escape_separator(self, separator: str) -> str:  # local helper
+        """Return *separator* escaped so it is safe inside a single‐quoted Jinja
         string literal (the HF chat-template parser understands the Python
         backslash escapes)."""
 
-        return joiner.replace("\\", "\\\\").replace("'", "\\'")
+        return separator.replace("\\", "\\\\").replace("'", "\\'")
 
     def jinja(self) -> str:  # noqa: D401
         """Return a **Jinja-mini** snippet that serialises the *tools* variable
@@ -173,7 +182,7 @@ class JsonFormatter(ToolFormatter):
         if self.format_as_list:
             if self.indent is None:
                 # Check if we need compact format (no spaces) to match format() behavior
-                if self.separators == (",", ":"):
+                if self.json_separators == (",", ":"):
                     # Use tojson with compact separators to match format() behavior
                     return "{{ tools | tojson(separators=(',', ':')) }}"
                 else:
@@ -185,44 +194,48 @@ class JsonFormatter(ToolFormatter):
         # Individual objects: use loop if indent is needed, otherwise use map
         if self.indent is not None:
             # Use loop to apply indentation to each individual tool
-            # For joiners containing newlines, we need to avoid whitespace control to preserve them
-            # For other joiners, we can use whitespace control for cleaner output
+            # For separators containing newlines, we need to avoid whitespace control to preserve them
+            # For other separators, we can use whitespace control for cleaner output
 
-            if "\n" in self.joiner:
-                # Joiner contains newlines - use Jinja's string replacement to convert \n to actual newlines
+            if "\n" in self.tool_separator:
+                # The separator contains newlines - use Jinja's string replacement to convert \n to actual newlines
                 # We'll create a Jinja variable with the proper newlines
-                joiner_var = (
-                    '{% set joiner = "'
-                    + self.joiner.replace("\n", "\\n")
+                separator_var = (
+                    '{% set tool_separator = "'
+                    + self.tool_separator.replace("\n", "\\n")
                     + '" | replace("\\\\n", "\n") %}'
                 )
                 return (
-                    joiner_var
-                    + f"{{% for tool in tools %}}{{{{ tool | tojson(indent={self.indent}) }}}}{{% if not loop.last %}}{{{{ joiner }}}}{{% endif %}}{{% endfor %}}"
+                    separator_var
+                    + f"{{% for tool in tools %}}{{{{ tool | tojson(indent={self.indent}) }}}}{{% if not loop.last %}}{{{{ tool_separator }}}}{{% endif %}}{{% endfor %}}"
                 )
             else:
-                # Joiner doesn't contain newlines - safe to use whitespace control and escaping
-                joiner_escaped = self._escape_joiner(self.joiner)
-                return f"{{%- for tool in tools -%}}{{{{ tool | tojson(indent={self.indent}) }}}}{{%- if not loop.last -%}}{joiner_escaped}{{%- endif -%}}{{%- endfor -%}}"
+                # The separator doesn't contain newlines - safe to use whitespace control and escaping
+                separator_escaped = self._escape_separator(self.tool_separator)
+                return f"{{%- for tool in tools -%}}{{{{ tool | tojson(indent={self.indent}) }}}}{{%- if not loop.last -%}}{separator_escaped}{{%- endif -%}}{{%- endfor -%}}"
         else:
             # No indentation needed, use the simpler map approach
-            joiner_escaped = self._escape_joiner(self.joiner)
-            return "{{ tools | map('tojson') | join('" + joiner_escaped + "') }}"
+            separator_escaped = self._escape_separator(self.tool_separator)
+            return "{{ tools | map('tojson') | join('" + separator_escaped + "') }}"
 
+
+JsonFormatter.separators = renamed_property("JsonFormatter", "separators", "json_separators")
+JsonFormatter.joiner = renamed_property("JsonFormatter", "joiner", "tool_separator")
 
 class JsonMinifiedFormatter(JsonFormatter):
     """Single-line JSON objects without extra whitespace (legacy alias)."""
 
     def __init__(
         self,
-        joiner: str = "\n",
+        tool_separator: str = _UNSET,
         *,
         content_processor: Callable[[Dict], Any] | None = None,
+        joiner=_UNSET,
     ):
         super().__init__(
             indent=None,
-            separators=(",", ":"),
-            joiner=joiner,
+            json_separators=(",", ":"),
+            tool_separator=renamed(type(self).__name__, "joiner", "tool_separator", joiner, tool_separator, "\n"),
             content_processor=content_processor,
         )
 
@@ -235,10 +248,14 @@ class JsonIndentedFormatter(JsonFormatter):
     """
 
     def __init__(
-        self, indent: int = 4, *, joiner: str = "\n\n", format_as_list: bool = False
+        self, indent: int = 4, *, tool_separator: str = _UNSET, format_as_list: bool = False,
+        joiner=_UNSET,
     ):
         super().__init__(
-            indent=indent, separators=None, joiner=joiner, format_as_list=format_as_list
+            indent=indent,
+            json_separators=None,
+            tool_separator=renamed(type(self).__name__, "joiner", "tool_separator", joiner, tool_separator, "\n\n"),
+            format_as_list=format_as_list,
         )
 
 
@@ -253,7 +270,7 @@ class JsonCompactFormatter(JsonFormatter):
     ):
         super().__init__(
             indent=None,
-            separators=(",", ":"),
+            json_separators=(",", ":"),
             format_as_list=format_as_list,
             content_processor=content_processor,
         )
@@ -267,7 +284,7 @@ class JsonQwenFormatter(JsonFormatter):
     def __init__(self, ensure_ascii: bool = True):
         super().__init__(
             indent=None,
-            separators=None,
+            json_separators=None,
             format_as_list=False,
             content_processor=None,
             ensure_ascii=ensure_ascii,
@@ -284,10 +301,10 @@ class JsonFormatterNoBreakLine(JsonFormatter):
     def __init__(self):
         super().__init__(
             indent=None,
-            separators=None,
+            json_separators=None,
             format_as_list=False,
             content_processor=None,
-            joiner="",
+            tool_separator="",
         )
 
 

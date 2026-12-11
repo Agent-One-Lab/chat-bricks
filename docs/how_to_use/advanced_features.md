@@ -38,16 +38,16 @@ from chat_bricks import (
 # Standard JSON formatter with configurable options
 json_formatter = JsonFormatter(
     indent=2,                    # Pretty-printed with 2-space indent
-    separators=(",", ":"),       # Standard JSON separators
-    joiner="\n\n",              # Join multiple tools with double newlines
+    json_separators=(",", ":"),  # Punctuation inside each tool's JSON (passed to json.dumps)
+    tool_separator="\n\n",      # Text between tools
     format_as_list=False         # Format as individual JSON objects
 )
 
 # Minified JSON (single line, no whitespace)
-minified_formatter = JsonMinifiedFormatter(joiner="\n")
+minified_formatter = JsonMinifiedFormatter(tool_separator="\n")
 
 # Indented JSON (pretty-printed)
-indented_formatter = JsonIndentedFormatter(indent=4, joiner="\n\n")
+indented_formatter = JsonIndentedFormatter(indent=4, tool_separator="\n\n")
 
 # Compact JSON (single array)
 compact_formatter = JsonCompactFormatter(format_as_list=True)
@@ -160,10 +160,10 @@ from chat_bricks.policies import SkillPolicy
 # Default policy — one entry per line, "- name: description"
 default_skill_policy = SkillPolicy()
 
-# Custom row format and a different joiner
+# Custom row format and a different separator
 custom_skill_policy = SkillPolicy(
     single_skill_template="* {name} :: {description}",
-    joiner="\n",
+    separator="\n",
 )
 
 # With a content processor (e.g. truncating long descriptions)

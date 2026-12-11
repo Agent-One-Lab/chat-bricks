@@ -222,8 +222,8 @@ class JinjaGenerator:
             )
         else:
             header.append("{% set _single_skill_template = None %}")
-        skill_joiner = self.template.skill_policy.joiner
-        header.append(f"{{% set _skill_joiner = {skill_joiner!r} %}}")
+        skill_separator = self.template.skill_policy.separator
+        header.append(f"{{% set _skill_separator = {skill_separator!r} %}}")
 
         # Add generation_prompt if it exists
         if self.template.generation_prompt:
@@ -381,7 +381,7 @@ class JinjaGenerator:
             "{% if loop.first %}",
             "{% set _sb_ns.inner = _row %}",
             "{% else %}",
-            "{% set _sb_ns.inner = _sb_ns.inner + _skill_joiner + _row %}",
+            "{% set _sb_ns.inner = _sb_ns.inner + _skill_separator + _row %}",
             "{% endif %}",
             "{% endfor %}",
             "{% set _skills_block = _skills_template | replace('{skills}', _sb_ns.inner) %}",
