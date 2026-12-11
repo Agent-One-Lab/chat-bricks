@@ -319,6 +319,8 @@ class Template:
         if self.skill_policy is None:
             self.skill_policy = SkillPolicy()
         self._check_reasoning_bricks()
+        for system_template in (self.system_template, self.default_system_template):
+            self.system_policy.check_sections(system_template, self.name)
         # Fail at definition time on duplicate / clashing argument names, and on
         # a By that names an undeclared argument or misses one of its values.
         declared = {a.name: a for a in self.declared_arguments()}
@@ -763,11 +765,13 @@ class Template:
             or self.tool_call_policy is not None
             or self.tool_result_policy is not None
             or self.extra_roles
+            or self.system_policy.separator is not None
         ):
             raise NotImplementedError(
                 f"Jinja export is not available yet for template '{self.name}': it "
-                f"uses a reasoning, tool-call or tool-result policy, extra roles or "
-                f"template arguments, which the Jinja generator cannot translate. "
+                f"uses a reasoning, tool-call or tool-result policy, extra roles, "
+                f"template arguments or a system-block separator, which the Jinja "
+                f"generator cannot translate. "
                 f"Set `chat_template` to supply one."
             )
         return JinjaGenerator(self).generate_jinja_template()

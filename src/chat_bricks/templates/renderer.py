@@ -631,7 +631,8 @@ class Renderer:
         logger.debug(
             f"[Template] Encoding system message default for template: {self.template.name}"
         )
-        if not self.template.system_policy.use_system_without_system_message:
+        separated = self.template.system_policy.separator is not None
+        if not self.template.system_policy.use_system_without_system_message and not separated:
             if tools is None:
                 return ""
             else:
@@ -677,15 +678,20 @@ class Renderer:
         ``str.format()`` silently ignores extra kwargs, so templates without those
         placeholders are fine.
         """
-        with_tools = self.template.system_policy.system_message_with_tools
-        if with_tools and tools and system_message:
-            system_message = with_tools.format(system_message=system_message)
-        return (system_template or self.template.system_template).format(
+        policy = self.template.system_policy
+        system_template = system_template or self.template.system_template
+        values = dict(
             system_message=system_message,
             tools=tools if tools is not None else "",
             skills=skills,
             **self._slots(),
         )
+        if policy.separator is not None:
+            return policy.join_sections(system_template, values)
+        with_tools = policy.system_message_with_tools
+        if with_tools and tools and system_message:
+            values["system_message"] = with_tools.format(system_message=system_message)
+        return system_template.format(**values)
 
     def _encode_user_message_with_tools(self, content, tools: str) -> str:
         # Handle both string content and list content formats

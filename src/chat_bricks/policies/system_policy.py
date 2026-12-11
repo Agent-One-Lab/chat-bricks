@@ -1,7 +1,10 @@
 import dataclasses
 import datetime
+import string
 from abc import ABC, abstractmethod
-from typing import Callable
+from typing import Callable, Dict, List, Tuple
+
+from .arguments import TemplateArgumentError
 
 
 @dataclasses.dataclass
@@ -17,6 +20,51 @@ class SystemPolicy:
     # Brick for a system message that is not the first message, with ``{content}``.
     # None: a system message is only allowed at the start of the conversation.
     mid_conversation_template: str = None
+    # Text between the sections of the system block: the placeholders of
+    # ``system_template`` (e.g. ``{effort_text}{tools}{system_message}``), which
+    # must stand next to each other. Empty sections are skipped, and the block is
+    # written only if some section is not empty; ``use_system_without_system_message``
+    # and ``system_message_with_tools`` then do not apply (the latter must be None).
+    # None: the template is filled as written.
+    separator: str = None
+
+    def check_sections(self, system_template: str, template_name: str) -> None:
+        """With a ``separator``, the system template must be ``head`` + adjacent
+        placeholders + ``tail``."""
+        if self.separator is None or system_template is None:
+            return
+        if self.system_message_with_tools is not None:
+            raise TemplateArgumentError(
+                f"Template '{template_name}': SystemPolicy.separator and "
+                f"system_message_with_tools cannot be combined; the separator already "
+                f"goes between the tools and the system message."
+            )
+        self._sections(system_template, template_name)
+
+    def join_sections(self, system_template: str, values: Dict[str, str]) -> str:
+        """The system block: non-empty sections joined with ``separator``, or ""
+        when every section is empty."""
+        head, fields, tail = self._sections(system_template)
+        parts = [values.get(field, "") for field in fields]
+        parts = [part for part in parts if part]
+        if not parts:
+            return ""
+        return head + self.separator.join(parts) + tail
+
+    @staticmethod
+    def _sections(system_template: str, template_name: str = "") -> Tuple[str, List[str], str]:
+        parsed = list(string.Formatter().parse(system_template))
+        fields = [field for _, field, _, _ in parsed if field is not None]
+        head = parsed[0][0] if parsed else ""
+        tail = parsed[-1][0] if parsed and parsed[-1][1] is None else ""
+        between = [literal for literal, field, _, _ in parsed[1:] if field is not None]
+        if not fields or any(between):
+            raise TemplateArgumentError(
+                f"Template '{template_name}': with SystemPolicy.separator, "
+                f"system_template must hold its placeholders next to each other, "
+                f"between a fixed head and tail: {system_template!r}"
+            )
+        return head, fields, tail
 
 
 class SystemContentProcessor(ABC):
