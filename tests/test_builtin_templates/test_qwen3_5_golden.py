@@ -17,7 +17,7 @@ import pytest
 from chat_bricks import Chat, get_template
 
 FIXTURES = Path(__file__).parent / "fixtures" / "qwen3_5"
-MODELS = ("qwen3.5", "qwen3.6")
+MODELS = ("qwen3.5", "qwen3.6", "qwen3.8")
 
 
 GOLDEN = {model: FIXTURES / f"golden_{model}.json" for model in MODELS}
@@ -66,7 +66,7 @@ def test_raw_render_matches_official_template(item):
 # Token ids: element-wise tokenization against tokenizing the official text.
 # Downloads each tokenizer from Hugging Face; skipped when that fails (offline).
 # ---------------------------------------------------------------------------
-TOKENIZERS = {"qwen3.5": "Qwen/Qwen3.5-9B", "qwen3.6": "Qwen/Qwen3.6-27B"}
+TOKENIZERS = {"qwen3.5": "Qwen/Qwen3.5-9B", "qwen3.6": "Qwen/Qwen3.6-27B", "qwen3.8": "Qwen/Qwen3.8-27B"}
 TEXT_CASES = [
     (model, case)
     for model, case in CASES
