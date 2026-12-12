@@ -347,7 +347,8 @@ register_template(
         # message via ``user_template_with_tools``. The ``{tools}`` slot in the
         # system_template only carries the ``Environment: ipython`` flag header
         # that legacy ``system_template_with_tools`` injected when tools exist.
-        system_template="<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\n{tools}{system_message}<|eot_id|>",
+        global_policy=GlobalPolicy(prefix="<|begin_of_text|>"),
+        system_template="<|start_header_id|>system<|end_header_id|>\n\n{tools}{system_message}<|eot_id|>",
         tools_template="Environment: ipython\n",
         user_template="<|start_header_id|>user<|end_header_id|>\n\n{content}<|eot_id|>",
         user_template_with_tools="""<|start_header_id|>user<|end_header_id|>\n\nGiven the following functions, please respond with a JSON for a function call with its proper arguments that best answers the given prompt.\n\nRespond in the format {{"name": function name, "parameters": dictionary of argument name and its value}}.Do not use variables.\n\n{tools}\n\n{content}<|eot_id|>""",

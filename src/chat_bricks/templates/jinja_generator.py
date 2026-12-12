@@ -1,4 +1,5 @@
 import logging
+import string
 from typing import TYPE_CHECKING, List
 
 if TYPE_CHECKING:
@@ -30,6 +31,9 @@ class JinjaGenerator:
 
         # 1.  Constant header (always first)
         parts.extend(self._jinja_header_constants())
+
+        # 1.5 Global prefix (e.g. a begin-of-text token), before everything else
+        parts.extend(self._jinja_global_prefix())
 
         # 2.  System-message handling (depends on presence of tools etc.)
         parts.extend(self._jinja_system_block())
@@ -462,6 +466,18 @@ class JinjaGenerator:
             "{% endif %}",
         ]
         return lines
+
+    def _jinja_global_prefix(self) -> List[str]:
+        """Jinja for ``GlobalPolicy.prefix``; only a fixed text has an equivalent."""
+        policy = self.template.global_policy
+        if policy is None or not policy.prefix:
+            return []
+        if any(field is not None for _, field, _, _ in string.Formatter().parse(policy.prefix)):
+            raise NotImplementedError(
+                f"Jinja export is not available yet for template '{self.template.name}': "
+                f"its global prefix has placeholders."
+            )
+        return [f"{{{{ {policy.prefix!r} }}}}"]
 
     def _jinja_loop_messages(self) -> List[str]:
         """Return Jinja loop that encodes all messages except the first system."""
