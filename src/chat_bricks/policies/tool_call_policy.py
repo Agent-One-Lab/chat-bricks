@@ -109,14 +109,14 @@ class PerArgument:
             Objects and lists are always JSON.
         type_from: ``(tools, tool_name, key, value) -> str`` giving ``{type}``,
             for formats that write each argument's declared type.
-        unparsed_string: Arguments given as a string that is not JSON (e.g.
-            ``""`` or ``"Paris"``) have no keys. ``"reject"`` raises
-            ``ConversationError``. ``"as_argument"`` writes the string as one
-            argument named ``arguments``, as DeepSeek-V4's encoder does.
+        unparsed_string: Arguments given as a string that is not a JSON object
+            (e.g. ``""``, ``"Paris"`` or ``"[1, 2]"``) have no keys. ``"reject"``
+            raises ``ConversationError``. ``"as_argument"`` writes the string as
+            one argument named ``arguments``, as DeepSeek-V4's encoders do.
 
-    Arguments given as a JSON object string are parsed first. Arguments that are
-    not an object (a list, a number, or a JSON string of one) cannot be written
-    one per key and raise ``ConversationError``.
+    Arguments given as a JSON object string are parsed first, also when encoded
+    twice. Arguments that are not an object nor a string (a list, a number)
+    cannot be written one per key and raise ``ConversationError``.
     """
 
     argument: str
@@ -138,12 +138,18 @@ class PerArgument:
             raise ValueError("PerArgument uses {type} but no type_from is given.")
 
     def _unparsed(self, arguments: str, name: str):
-        """Arguments still a string here are not a JSON object: not JSON at all,
-        or JSON of something else (left as is, and refused below)."""
-        try:
-            return json.loads(arguments)
-        except ValueError:
-            pass
+        """Arguments still a string here: a JSON object encoded twice, or not a
+        JSON object at all."""
+        value = arguments
+        for _ in range(2):
+            if not isinstance(value, str):
+                break
+            try:
+                value = json.loads(value)
+            except ValueError:
+                break
+        if isinstance(value, dict):
+            return value
         if self.unparsed_string == "as_argument":
             return {"arguments": arguments}
         raise ConversationError(

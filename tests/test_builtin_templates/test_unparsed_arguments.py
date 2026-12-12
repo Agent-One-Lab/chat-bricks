@@ -2,7 +2,7 @@
 one tag per argument (PerArgument).
 
 Such arguments have no keys. They are rejected, except by deepseek-v4, whose
-reference encoder writes them as one ``arguments`` parameter. A JSON object
+reference encoders write them as one ``arguments`` parameter. A JSON object
 string is parsed and written as usual."""
 
 import pytest
@@ -42,9 +42,10 @@ def test_rejected(name, arguments):
         _prompt(name, arguments)
 
 
-@pytest.mark.parametrize("arguments", ["", "Paris"])
+@pytest.mark.parametrize("arguments", ["", "Paris", "[1, 2]", "5", "null"])
 def test_deepseek_v4_writes_one_arguments_parameter(arguments):
-    """As ``encode_arguments_to_dsml`` in DeepSeek-V4's reference encoder."""
+    """As ``encode_arguments_to_dsml`` in DeepSeek-V4.1's reference encoder (V4's
+    fails on JSON that is not an object; this writes it instead)."""
     expected = (
         '<｜DSML｜invoke name="get_weather">\n'
         f'<｜DSML｜parameter name="arguments" string="true">{arguments}</｜DSML｜parameter>\n'
@@ -53,11 +54,9 @@ def test_deepseek_v4_writes_one_arguments_parameter(arguments):
     assert expected in _prompt("deepseek-v4", arguments)
 
 
-@pytest.mark.parametrize("arguments", ["[1, 2]", "5", "null"])
-def test_deepseek_v4_rejects_json_that_is_not_an_object(arguments):
-    """The reference encoder fails on these too (they have no ``items()``)."""
-    with pytest.raises(ConversationError, match="get_weather"):
-        _prompt("deepseek-v4", arguments)
+@pytest.mark.parametrize("name", PER_ARGUMENT)
+def test_json_object_string_encoded_twice_is_parsed(name):
+    assert _prompt(name, '"{\\"city\\": \\"Paris\\"}"') == _prompt(name, {"city": "Paris"})
 
 
 @pytest.mark.parametrize("name", PER_ARGUMENT)
