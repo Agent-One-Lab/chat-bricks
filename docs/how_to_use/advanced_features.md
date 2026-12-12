@@ -241,6 +241,34 @@ no_system_policy = SystemPolicy(
 )
 ```
 
+### System Block Sections
+
+When the system block holds several optional parts, list them as adjacent
+placeholders in `system_template` and set a `separator`. The parts that are not
+empty are joined with it, and with no such part there is no system block. This
+is how the Qwen templates are written:
+
+```python
+Template(
+    name="my-qwen",
+    system_template="<|im_start|>system\n{system_message}{tools}<|im_end|>\n",
+    system_policy=SystemPolicy(separator="\n\n", empty_system_message="keep"),
+    ...
+)
+```
+
+`empty_system_message` says what a system message given as `""` does:
+
+| Value | Block | Separator next to it |
+|---|---|---|
+| `"drop"` (default) | only if another section is not empty | no |
+| `"block_only"` | always | no |
+| `"keep"` | always | yes |
+
+For example, with `"keep"`, an empty system message and tools give
+`<|im_start|>system\n\n\n# Tools…`, as the official Qwen2.5 and Qwen3 templates
+write it.
+
 ### System Content Processors
 
 Transform system messages before rendering:

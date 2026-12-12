@@ -48,7 +48,7 @@ register_template(
         name="qwen2.5-vl-system-tool",
         system_template="<|im_start|>system\n{system_message}{tools}<|im_end|>\n",
         system_message="You are a helpful assistant.",
-        tools_template="""\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{tools}\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{{"name": <function-name>, "arguments": <args-json-object>}}\n</tool_call>""",
+        tools_template="""# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{tools}\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{{"name": <function-name>, "arguments": <args-json-object>}}\n</tool_call>""",
         user_template="<|im_start|>user\n{content}<|im_end|>\n",
         assistant_template="<|im_start|>assistant\n{content}<|im_end|>\n",
         observations_template="<|im_start|>tool\n{observation}<|im_end|>\n",
@@ -57,6 +57,7 @@ register_template(
         image_token="<|image_pad|>",
         video_token="<|video_pad|>",
         stop_words=["<|im_end|>"],
+        system_policy=SystemPolicy(separator="\n\n", empty_system_message="keep"),
     )
 )
 
@@ -76,12 +77,7 @@ register_template(
         image_token="<|image_pad|>",
         video_token="<|video_pad|>",
         stop_words=["<|im_end|>"],
-        system_policy=SystemPolicy(
-            use_system_without_system_message=False,
-            content_processor=lambda system, tools: f"{system}\n\n"
-            if (system != "" and tools)
-            else system,
-        ),
+        system_policy=SystemPolicy(separator="\n\n", empty_system_message="keep"),
         assistant_policy=AssistantPolicy(
             content_processor=Qwen25AssistantContentProcessor(),
         ),
@@ -94,7 +90,7 @@ register_template(
         name="qwen2.5",
         system_template="<|im_start|>system\n{system_message}{tools}<|im_end|>\n",
         system_message="You are Qwen, created by Alibaba Cloud. You are a helpful assistant.",
-        tools_template="""\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{tools}\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{{"name": <function-name>, "arguments": <args-json-object>}}\n</tool_call>""",
+        tools_template="""# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{tools}\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{{"name": <function-name>, "arguments": <args-json-object>}}\n</tool_call>""",
         user_template="<|im_start|>user\n{content}<|im_end|>\n",
         assistant_template="<|im_start|>assistant{content}{tool_calls}<|im_end|>\n",
         generation_prompt="<|im_start|>assistant\n",
@@ -102,6 +98,7 @@ register_template(
         observations_template="<|im_start|>user{observations}<|im_end|>\n",
         single_observation_template="\n<tool_response>\n{observation}\n</tool_response>",
         stop_words=["<|im_end|>"],
+        system_policy=SystemPolicy(separator="\n\n", empty_system_message="keep"),
         assistant_policy=AssistantPolicy(
             content_processor=Qwen25AssistantContentProcessor(),
         ),
@@ -120,11 +117,12 @@ register_template(
         # The new section-template pattern instead appends a tools block to the
         # normal system message, which is the cleaner behaviour. Tests that
         # asserted byte-for-byte on the legacy preamble will need updating.
-        tools_template="""\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{tools}\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<think> [reasoning process here] </think>\n<tool_call>\n{{"name": <function-name>, "arguments": <args-json-object>}}\n</tool_call>\nYou must think first before calling any tool.""",
+        tools_template="""# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{tools}\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<think> [reasoning process here] </think>\n<tool_call>\n{{"name": <function-name>, "arguments": <args-json-object>}}\n</tool_call>\nYou must think first before calling any tool.""",
         user_template="<|im_start|>user\n{content}<|im_end|>\n",
         assistant_template="<|im_start|>assistant\n<think>{content}<|im_end|>\n",
         observations_template="<|im_start|>user\n<tool_response>\n{observation}\n</tool_response><|im_end|>\n",
         stop_words=["<|im_end|>"],
+        system_policy=SystemPolicy(separator="\n\n", empty_system_message="keep"),
         vision_start="<|vision_start|>",
         vision_end="<|vision_end|>",
         image_token="<|image_pad|>",
@@ -166,20 +164,15 @@ register_template(
         observations_template="<|im_start|>user{observations}<|im_end|>\n",
         single_observation_template="\n<tool_response>\n{observation}\n</tool_response>",
         stop_words=["<|im_end|>"],
-        system_policy=SystemPolicy(
-            use_system_without_system_message=False,
-            content_processor=lambda system, tools: f"{system}\n\n"
-            if (system != "" and tools)
-            else system,
-        ),
+        system_policy=SystemPolicy(separator="\n\n", empty_system_message="keep"),
         chat_template="{%- if tools %}\n    {{- '<|im_start|>system\\n' }}\n    {%- if messages[0].role == 'system' %}\n        {{- messages[0].content + '\\n\\n' }}\n    {%- endif %}\n    {{- \"# Tools\\n\\nYou may call one or more functions to assist with the user query.\\n\\nYou are provided with function signatures within <tools></tools> XML tags:\\n<tools>\" }}\n    {%- for tool in tools %}\n        {{- \"\\n\" }}\n        {{- tool | tojson }}\n    {%- endfor %}\n    {{- \"\\n</tools>\\n\\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\\n<tool_call>\\n{\\\"name\\\": <function-name>, \\\"arguments\\\": <args-json-object>}\\n</tool_call><|im_end|>\\n\" }}\n{%- else %}\n    {%- if messages[0].role == 'system' %}\n        {{- '<|im_start|>system\\n' + messages[0].content + '<|im_end|>\\n' }}\n    {%- endif %}\n{%- endif %}\n{%- set ns = namespace(multi_step_tool=true, last_query_index=messages|length - 1) %}\n{%- for message in messages[::-1] %}\n    {%- set index = (messages|length - 1) - loop.index0 %}\n    {%- if ns.multi_step_tool and message.role == \"user\" and message.content is string and not(message.content.startswith('<tool_response>') and message.content.endswith('</tool_response>')) %}\n        {%- set ns.multi_step_tool = false %}\n        {%- set ns.last_query_index = index %}\n    {%- endif %}\n{%- endfor %}\n{%- for message in messages %}\n    {%- if message.content is string %}\n        {%- set content = message.content %}\n    {%- else %}\n        {%- set content = '' %}\n    {%- endif %}\n    {%- if (message.role == \"user\") or (message.role == \"system\" and not loop.first) %}\n        {{- '<|im_start|>' + message.role + '\\n' + content + '<|im_end|>' + '\\n' }}\n    {%- elif message.role == \"assistant\" %}\n        {%- set reasoning_content = '' %}\n        {%- if message.reasoning_content is string %}\n            {%- set reasoning_content = message.reasoning_content %}\n        {%- else %}\n            {%- if '</think>' in content %}\n                {%- set reasoning_content = content.split('</think>')[0].rstrip('\\n').split('<think>')[-1].lstrip('\\n') %}\n                {%- set content = content.split('</think>')[-1].lstrip('\\n') %}\n            {%- endif %}\n        {%- endif %}\n        {%- if loop.index0 > ns.last_query_index %}\n            {%- if loop.last or (not loop.last and reasoning_content) %}\n                {{- '<|im_start|>' + message.role + '\\n<think>\\n' + reasoning_content.strip('\\n') + '\\n</think>\\n\\n' + content.lstrip('\\n') }}\n            {%- else %}\n                {{- '<|im_start|>' + message.role + '\\n' + content }}\n            {%- endif %}\n        {%- else %}\n            {{- '<|im_start|>' + message.role + '\\n' + content }}\n        {%- endif %}\n        {%- if message.tool_calls %}\n            {%- for tool_call in message.tool_calls %}\n                {%- if (loop.first and content) or (not loop.first) %}\n                    {{- '\\n' }}\n                {%- endif %}\n                {%- if tool_call.function %}\n                    {%- set tool_call = tool_call.function %}\n                {%- endif %}\n                {{- '<tool_call>\\n{\"name\": \"' }}\n                {{- tool_call.name }}\n                {{- '\", \"arguments\": ' }}\n                {%- if tool_call.arguments is string %}\n                    {{- tool_call.arguments }}\n                {%- else %}\n                    {{- tool_call.arguments | tojson }}\n                {%- endif %}\n                {{- '}\\n</tool_call>' }}\n            {%- endfor %}\n        {%- endif %}\n        {{- '<|im_end|>\\n' }}\n    {%- elif message.role == \"tool\" %}\n        {%- if loop.first or (messages[loop.index0 - 1].role != \"tool\") %}\n            {{- '<|im_start|>user' }}\n        {%- endif %}\n        {{- '\\n<tool_response>\\n' }}\n        {{- content }}\n        {{- '\\n</tool_response>' }}\n        {%- if loop.last or (messages[loop.index0 + 1].role != \"tool\") %}\n            {{- '<|im_end|>\\n' }}\n        {%- endif %}\n    {%- endif %}\n{%- endfor %}\n{%- if add_generation_prompt %}\n    {{- '<|im_start|>assistant\\n' }}\n    {%- if enable_thinking is defined and enable_thinking is false %}\n        {{- '<think>\\n\\n</think>\\n\\n' }}\n    {%- endif %}\n{%- endif %}",
     )
 )
 
-# Qwen3.5 and Qwen3.6: tools listed before the system text, calls written as
-# `<function=name>` with one `<parameter=key>` per argument, every message's
-# content trimmed. The two differ in how non-string argument values are
-# written (3.5: Python `str()`, e.g. `True`; 3.6: JSON, e.g. `true`).
+# The Qwen3.5 family (3.5, 3.6, 3.8): tools listed before the system text, calls
+# written as `<function=name>` with one `<parameter=key>` per argument, every
+# message's content trimmed. Non-string argument values are written with Python
+# `str()` in 3.5 (e.g. `True`) and as JSON from 3.6 (e.g. `true`).
 _QWEN3_5_CALL_INSTRUCTIONS = (
     "\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n"
     "<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n"
@@ -194,10 +187,14 @@ _QWEN3_5_CALL_INSTRUCTIONS = (
 )
 
 
-def _qwen3_5_family(name: str, scalars: str, chat_template: str, **overrides) -> Template:
-    fields = dict(
+def _qwen3_5_family(
+    name: str, scalars: str, chat_template: str, empty_system_message: str, **reasoning
+) -> Template:
+    """A Qwen3.5-family template. ``empty_system_message``: see ``SystemPolicy``;
+    ``reasoning``: the model's own ``ReasoningPolicy`` fields."""
+    return Template(
         name=name,
-        system_template="<|im_start|>system\n{tools}{system_message}<|im_end|>\n",
+        system_template="<|im_start|>system\n{effort_text}{tools}{system_message}<|im_end|>\n",
         tools_template=(
             "# Tools\n\nYou have access to the following functions:\n\n<tools>\n{tools}\n</tools>"
             + _QWEN3_5_CALL_INSTRUCTIONS
@@ -212,8 +209,8 @@ def _qwen3_5_family(name: str, scalars: str, chat_template: str, **overrides) ->
             history=Drop(),
             past_thinking_from="message",
             empty_think_block="every_turn",
-            inline_tags=("<think>", "</think>"),
             strip="\n",
+            **reasoning,
         ),
         tool_policy=ToolPolicy(formatter=JsonQwenFormatter(ensure_ascii=False)),
         tool_call_policy=ToolCallPolicy(
@@ -231,58 +228,57 @@ def _qwen3_5_family(name: str, scalars: str, chat_template: str, **overrides) ->
         image_token="<|image_pad|>",
         video_token="<|video_pad|>",
         stop_words=["<|im_end|>"],
-        system_policy=SystemPolicy(
-            use_system_without_system_message=False,
-            system_message_with_tools="\n\n{system_message}",
-        ),
+        system_policy=SystemPolicy(separator="\n\n", empty_system_message=empty_system_message),
         chat_template=chat_template,
     )
-    fields.update(overrides)
-    return Template(**fields)
 
 
-register_template(_qwen3_5_family("qwen3.5", "python", QWEN3_5_CHAT_TEMPLATE))
-register_template(_qwen3_5_family("qwen3.6", "json", QWEN3_6_CHAT_TEMPLATE))
+# Qwen3.5 and 3.6 write an empty system block for an empty system message, and
+# read reasoning from <think> tags in the content too.
+register_template(
+    _qwen3_5_family(
+        "qwen3.5",
+        "python",
+        QWEN3_5_CHAT_TEMPLATE,
+        empty_system_message="block_only",
+        inline_tags=("<think>", "</think>"),
+    )
+)
+register_template(
+    _qwen3_5_family(
+        "qwen3.6",
+        "json",
+        QWEN3_6_CHAT_TEMPLATE,
+        empty_system_message="block_only",
+        inline_tags=("<think>", "</think>"),
+    )
+)
 
-# Qwen3.8 differs from 3.6 in three ways:
-# - The system block is a run of optional sections, joined by a blank line: an
-#   effort sentence (xhigh, the default, and low; none for medium or with
-#   thinking off), the tools, the system message. With none of them there is no
-#   system block.
-# - Reasoning is kept on every turn unless preserve_thinking=False.
-# - Reasoning is read only from the reasoning field, never from <think> tags in
-#   the content.
+# Qwen3.8 has an effort sentence as the first system section (xhigh, the
+# default, and low; none for medium or with thinking off), drops an empty system
+# message, and keeps reasoning on every turn unless preserve_thinking=False.
 register_template(
     _qwen3_5_family(
         "qwen3.8",
         "json",
         QWEN3_8_CHAT_TEMPLATE,
-        system_template="<|im_start|>system\n{effort_text}{tools}{system_message}<|im_end|>\n",
-        system_policy=SystemPolicy(separator="\n\n"),
-        reasoning=ReasoningPolicy(
-            think_block="<think>\n{reasoning_content}\n</think>\n\n",
-            off="<think>\n\n</think>\n\n",
-            history=Drop(),
-            default_preserve_thinking=True,
-            past_thinking_from="message",
-            empty_think_block="every_turn",
-            strip="\n",
-            effort=Effort(
-                levels=["xhigh", "medium", "low"],
-                default="xhigh",
-                text={
-                    "xhigh": (
-                        "Reasoning effort is set to xhigh. Please think carefully through the "
-                        "task, validate key assumptions, consider plausible alternatives, and "
-                        "prioritize correctness, consistency, and clarity in the final answer."
-                    ),
-                    "low": (
-                        "Reasoning effort is set to low. Keep your thinking brief and focused, "
-                        "moving directly to the conclusion without unnecessary elaboration."
-                    ),
-                },
-                needs_thinking=True,
-            ),
+        empty_system_message="drop",
+        default_preserve_thinking=True,
+        effort=Effort(
+            levels=["xhigh", "medium", "low"],
+            default="xhigh",
+            text={
+                "xhigh": (
+                    "Reasoning effort is set to xhigh. Please think carefully through the "
+                    "task, validate key assumptions, consider plausible alternatives, and "
+                    "prioritize correctness, consistency, and clarity in the final answer."
+                ),
+                "low": (
+                    "Reasoning effort is set to low. Keep your thinking brief and focused, "
+                    "moving directly to the conclusion without unnecessary elaboration."
+                ),
+            },
+            needs_thinking=True,
         ),
     )
 )
@@ -303,12 +299,7 @@ register_template(
         image_token="<|image_pad|>",
         video_token="<|video_pad|>",
         stop_words=["<|im_end|>"],
-        system_policy=SystemPolicy(
-            use_system_without_system_message=False,
-            content_processor=lambda system, tools: f"{system}\n\n"
-            if (system != "" and tools)
-            else system,
-        ),
+        system_policy=SystemPolicy(separator="\n\n", empty_system_message="keep"),
         assistant_policy=AssistantPolicy(
             content_processor=Qwen25AssistantContentProcessor(),
         ),
@@ -751,7 +742,7 @@ register_template(
         name="toolgen-qwen2.5",
         system_template="<|im_start|>system\n{system_message}{tools}<|im_end|>\n",
         system_message="You are Qwen, created by Alibaba Cloud. You are a helpful assistant.",
-        tools_template="""\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{tools}\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{{"name": <function-name>, "arguments": <args-json-object>}}\n</tool_call>""",
+        tools_template="""# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{tools}\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{{"name": <function-name>, "arguments": <args-json-object>}}\n</tool_call>""",
         user_template="<|im_start|>user\n{content}<|im_end|>\n",
         assistant_template="<|im_start|>assistant{content}{tool_calls}<|im_end|>\n",
         generation_prompt="<|im_start|>assistant\n",
@@ -759,6 +750,7 @@ register_template(
         observations_template="<|im_start|>user{observations}<|im_end|>\n",
         single_observation_template="\n<tool_response>\n{observation}\n</tool_response>",
         stop_words=["<|im_end|>"],
+        system_policy=SystemPolicy(separator="\n\n", empty_system_message="keep"),
         tool_policy=ToolPolicy(
             formatter=JsonFormatterNoBreakLine(),
         ),
