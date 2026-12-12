@@ -548,7 +548,8 @@ register_template(
 #     single JSON blob). Calls and parameters are each separated by a newline.
 #   - Tool results merge into a user turn as `<｜User｜><tool_result>...</tool_result>`,
 #     a blank line between parallel results, sorted by the order of their calls.
-#     User text right after the results joins the same turn.
+#     User text right after the results joins the same turn, and consecutive
+#     user messages are one turn, a blank line apart.
 #   - Extra roles: `developer` (a user turn that can carry the tool catalogue)
 #     and `latest_reminder`.
 #   - Thinking is on by default (`enable_thinking`, native `thinking_mode`): the
@@ -562,6 +563,69 @@ register_template(
 # The `## Skills` section is a chat-bricks addition in V4's own markdown style
 # (V4 has no native skills concept); it mirrors the tools section so a `load_skill`
 # tool catalogue can be advertised alongside the function tools.
+# DSML tag names: (calls, invoke, parameter). V4.1 puts a space after `｜DSML｜`.
+_DSML_V4 = ("｜DSML｜tool_calls", "｜DSML｜invoke", "｜DSML｜parameter")
+_DSML_V4_1 = ("｜DSML｜ calls", "｜DSML｜ invoke", "｜DSML｜ parameter")
+
+
+def _deepseek_tools_template(calls: str, invoke: str, parameter: str) -> str:
+    """The `## Tools` section of DeepSeek-V4 and V4.1, with their DSML tag names."""
+    return (
+        "\n\n## Tools\n\n"
+        "You have access to a set of tools to help answer the user's question. "
+        f'You can invoke tools by writing a "<{calls}>" block like the following:\n\n'
+        f"<{calls}>\n"
+        f'<{invoke} name="$TOOL_NAME">\n'
+        f'<{parameter} name="$PARAMETER_NAME" string="true|false">$PARAMETER_VALUE</{parameter}>\n'
+        "...\n"
+        f"</{invoke}>\n"
+        f'<{invoke} name="$TOOL_NAME2">\n'
+        "...\n"
+        f"</{invoke}>\n"
+        f"</{calls}>\n\n"
+        "String parameters should be specified as is and set `string=\"true\"`. "
+        "For all other types (numbers, booleans, arrays, objects), pass the value "
+        'in JSON format and set `string="false"`.\n\n'
+        "If thinking_mode is enabled (triggered by <think>), you MUST output your "
+        "complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\n"
+        "Otherwise, output directly after </think> with tool calls or final response.\n\n"
+        "### Available Tool Schemas\n\n"
+        "{tools}\n\n"
+        "You MUST strictly follow the above defined tool name and parameter schemas "
+        "to invoke tool calls.\n"
+    )
+
+
+def _deepseek_tool_call_policy(calls: str, invoke: str, parameter: str) -> ToolCallPolicy:
+    """One `invoke` per call, one `parameter` per argument: strings verbatim with
+    string="true", everything else as JSON with string="false"."""
+    return ToolCallPolicy(
+        tool_calls=f"\n\n<{calls}>\n{{tool_call}}\n</{calls}>",
+        tool_call=f'<{invoke} name="{{name}}">\n{{arguments}}\n</{invoke}>',
+        separator="\n",
+        arguments=PerArgument(
+            f'<{parameter} name="{{key}}" string="{{is_string}}">{{value}}</{parameter}>',
+            separator="\n",
+            # Arguments that are not a JSON object become one `arguments`
+            # parameter, as the reference encoders write them.
+            unparsed_string="as_argument",
+        ),
+    )
+
+
+def _deepseek_tool_result_policy() -> ToolResultPolicy:
+    """Tool results are a user turn: consecutive results (and user text that
+    follows them) share it, a blank line apart, in the order of the calls."""
+    return ToolResultPolicy(
+        tool_results="<｜User｜>{tool_result}",
+        tool_result="<tool_result>{content}</tool_result>",
+        separator="\n\n",
+        merge=True,
+        merge_following_user=True,
+        order="call",
+    )
+
+
 DEEPSEEK_V4_EFFORT_MAX = (
     "Reasoning Effort: Absolute maximum with no shortcuts permitted.\n"
     "You MUST be very thorough in your thinking and comprehensively decompose the "
@@ -576,30 +640,7 @@ register_template(
     Template(
         name="deepseek-v4",
         system_template="{system_message}{tools}{skills}",
-        tools_template=(
-            "\n\n## Tools\n\n"
-            "You have access to a set of tools to help answer the user's question. "
-            'You can invoke tools by writing a "<｜DSML｜tool_calls>" block like the following:\n\n'
-            "<｜DSML｜tool_calls>\n"
-            '<｜DSML｜invoke name="$TOOL_NAME">\n'
-            '<｜DSML｜parameter name="$PARAMETER_NAME" string="true|false">$PARAMETER_VALUE</｜DSML｜parameter>\n'
-            "...\n"
-            "</｜DSML｜invoke>\n"
-            '<｜DSML｜invoke name="$TOOL_NAME2">\n'
-            "...\n"
-            "</｜DSML｜invoke>\n"
-            "</｜DSML｜tool_calls>\n\n"
-            "String parameters should be specified as is and set `string=\"true\"`. "
-            "For all other types (numbers, booleans, arrays, objects), pass the value "
-            'in JSON format and set `string="false"`.\n\n'
-            "If thinking_mode is enabled (triggered by <think>), you MUST output your "
-            "complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\n"
-            "Otherwise, output directly after </think> with tool calls or final response.\n\n"
-            "### Available Tool Schemas\n\n"
-            "{tools}\n\n"
-            "You MUST strictly follow the above defined tool name and parameter schemas "
-            "to invoke tool calls.\n"
-        ),
+        tools_template=_deepseek_tools_template(*_DSML_V4),
         skills_template=(
             "\n\n## Skills\n\n"
             "You may also load one of the following skills via the load_skill tool. "
@@ -638,30 +679,9 @@ register_template(
                 "drop_thinking": ("preserve_thinking", {True: False, False: True}),
             }
         ),
-        # One `invoke` per call, one `parameter` per argument: strings verbatim
-        # with string="true", everything else as JSON with string="false".
-        tool_call_policy=ToolCallPolicy(
-            tool_calls="\n\n<｜DSML｜tool_calls>\n{tool_call}\n</｜DSML｜tool_calls>",
-            tool_call='<｜DSML｜invoke name="{name}">\n{arguments}\n</｜DSML｜invoke>',
-            separator="\n",
-            arguments=PerArgument(
-                '<｜DSML｜parameter name="{key}" string="{is_string}">{value}</｜DSML｜parameter>',
-                separator="\n",
-                # Arguments that are not JSON become one `arguments` parameter,
-                # as the reference encoder writes them.
-                unparsed_string="as_argument",
-            ),
-        ),
-        # Tool results are a user turn: consecutive results (and user text that
-        # follows them) share it, a blank line apart, in the order of the calls.
-        tool_result_policy=ToolResultPolicy(
-            tool_results="<｜User｜>{tool_result}",
-            tool_result="<tool_result>{content}</tool_result>",
-            separator="\n\n",
-            merge=True,
-            merge_following_user=True,
-            order="call",
-        ),
+        tool_call_policy=_deepseek_tool_call_policy(*_DSML_V4),
+        tool_result_policy=_deepseek_tool_result_policy(),
+        user_separator="\n\n",
         # `developer` behaves as a user turn that may carry the tool catalogue;
         # `latest_reminder` is a context note with its own marker.
         extra_roles={

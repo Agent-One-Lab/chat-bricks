@@ -132,6 +132,8 @@ class Renderer:
         tool calls or observations, we will have to know previous or later messages to insert them correctly. This is not we want for our
         Template class.
         """
+        if self.template.user_separator is not None:
+            messages = self._merge_consecutive_users(messages)
         result_policy = resolve_by(self.template.tool_result_policy, self.arguments)
         if result_policy is not None:
             return self._preprocess_messages_with_policy(messages, result_policy)
@@ -163,6 +165,25 @@ class Renderer:
                 preprocessed_messages.append(message)
 
         return preprocessed_messages
+
+    def _merge_consecutive_users(self, messages: List[Dict]) -> List[Dict]:
+        """Consecutive user messages as one, their content joined with
+        ``user_separator``. The first message's other fields are kept."""
+        separator = self.template.user_separator
+        merged: List[Dict] = []
+        for message in messages:
+            previous = merged[-1] if merged else None
+            if message["role"] != "user" or previous is None or previous["role"] != "user":
+                merged.append(message)
+                continue
+            first, second = previous.get("content"), message.get("content")
+            if isinstance(first, list) or isinstance(second, list):
+                as_parts = lambda c: c if isinstance(c, list) else [{"type": "text", "text": c or ""}]
+                content = as_parts(first) + [{"type": "text", "text": separator}] + as_parts(second)
+            else:
+                content = (first or "") + separator + (second or "")
+            merged[-1] = dict(previous, content=content)
+        return merged
 
     def _preprocess_messages_with_policy(self, messages: List[Dict], policy) -> List[Dict]:
         """Render tool calls and group tool results as the tool-result policy says.

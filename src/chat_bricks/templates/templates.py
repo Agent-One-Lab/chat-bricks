@@ -229,6 +229,9 @@ class Template:
         trim_content: Strip whitespace from both ends of every message's text
             and of its reasoning, as templates that apply Jinja's ``|trim`` to
             all content do (Qwen3.5 and later).
+        user_separator: Consecutive user messages become one user turn, their
+            text joined with this (e.g. ``"\\n\\n"`` for DeepSeek-V4). None: each
+            is its own turn.
     """
 
     # The name of this template
@@ -296,6 +299,8 @@ class Template:
     aliases: "Aliases" = None
     # Strip whitespace around every message's text and reasoning
     trim_content: bool = False
+    # Joins consecutive user messages into one turn; None: each is its own turn
+    user_separator: str = None
 
     ## vision part
     vision_start: str = None
@@ -765,11 +770,13 @@ class Template:
             or self.tool_call_policy is not None
             or self.tool_result_policy is not None
             or self.extra_roles
+            or self.user_separator is not None
         ):
             raise NotImplementedError(
                 f"Jinja export is not available yet for template '{self.name}': it "
-                f"uses a reasoning, tool-call or tool-result policy, extra roles or "
-                f"template arguments, which the Jinja generator cannot translate. "
+                f"uses a reasoning, tool-call or tool-result policy, extra roles, "
+                f"template arguments or a user separator, which the Jinja generator "
+                f"cannot translate. "
                 f"Set `chat_template` to supply one."
             )
         return JinjaGenerator(self).generate_jinja_template()
@@ -835,6 +842,7 @@ class Template:
             arguments=deepcopy(self.arguments),
             aliases=deepcopy(self.aliases),
             trim_content=self.trim_content,
+            user_separator=self.user_separator,
             chat_template=self.chat_template,
         )
 
