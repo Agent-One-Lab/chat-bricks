@@ -77,3 +77,8 @@ def test_deepseek_v4_joins_consecutive_users_as_its_encoder_does():
         enable_thinking=False, add_generation_prompt=True
     )
     assert prompt == "<｜begin▁of▁sentence｜><｜User｜>a\n\nb<｜Assistant｜></think>"
+
+
+def test_no_jinja_export_with_content_trimming():
+    with pytest.raises(NotImplementedError, match="content trimming"):
+        toy(global_policy=GlobalPolicy(trim_content=True)).jinja_template()
