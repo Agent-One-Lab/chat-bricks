@@ -468,6 +468,64 @@ register_template(
     )
 )
 
+# GLM-4.7 (also GLM-4.7-Flash) and GLM-5 ship chat templates that differ only
+# in Jinja whitespace control and render the same; both names follow them,
+# checked against each. Compared with GLM-4.5, nothing is separated by newlines,
+# a call's arguments are on one line, a reply without reasoning (or whose
+# reasoning is dropped) has `</think>`, thinking on prefills `<think>` and off
+# `</think>`, and `clear_thinking=False` keeps earlier reasoning. There is no
+# `chat_template`: Jinja export is generated.
+def _glm_4_7_family(name: str) -> Template:
+    return Template(
+        name=name,
+        global_policy=GlobalPolicy(prefix="[gMASK]<sop>"),
+        system_template="{tools}<|system|>{system_message}",
+        default_system_template="{tools}",
+        tools_template=(
+            "<|system|>\n# Tools\n\n"
+            "You may call one or more functions to assist with the user query.\n\n"
+            "You are provided with function signatures within <tools></tools> XML tags:\n"
+            "<tools>\n{tools}\n</tools>\n\n"
+            "For each function call, output the function name and arguments within "
+            "the following XML format:\n"
+            "<tool_call>{{function-name}}<arg_key>{{arg-key-1}}</arg_key><arg_value>{{arg-value-1}}</arg_value>"
+            "<arg_key>{{arg-key-2}}</arg_key><arg_value>{{arg-value-2}}</arg_value>...</tool_call>"
+        ),
+        user_template="<|user|>{content}",
+        assistant_template="<|assistant|>{think_block}{content}{tool_calls}",
+        generation_prompt="<|assistant|>{think_prefill}",
+        assistant_policy=AssistantPolicy(content_processor=_GLMReplyText()),
+        reasoning=ReasoningPolicy(
+            think_block="<think>{reasoning_content}</think>",
+            off="</think>",
+            # A past turn's block follows the message, whatever enable_thinking says.
+            past_thinking_from="message",
+            empty_think_block="every_turn",
+            history=Drop(leaves="</think>"),
+            inline_tags=("<think>", "</think>"),
+            strip=" \t\r\n",
+        ),
+        aliases=Aliases(
+            arguments={"clear_thinking": ("preserve_thinking", {True: False, False: True})}
+        ),
+        tool_call_policy=ToolCallPolicy(
+            tool_call="<tool_call>{name}{arguments}</tool_call>",
+            arguments=PerArgument("<arg_key>{key}</arg_key><arg_value>{value}</arg_value>"),
+        ),
+        observations_template="<|observation|>{observations}",
+        single_observation_template="<tool_response>{observation}</tool_response>",
+        stop_words=["<|user|>", "<|observation|>", "<|endoftext|>"],
+        system_policy=SystemPolicy(
+            system_message_anywhere=True,
+            use_system=True,
+            use_system_without_system_message=True,
+        ),
+    )
+
+
+register_template(_glm_4_7_family("glm-4.7"))
+register_template(_glm_4_7_family("glm-5"))
+
 register_template(
     Template(
         name="phi-4",

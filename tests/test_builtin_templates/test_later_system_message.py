@@ -35,6 +35,8 @@ ACCEPTING = {
     "llama-3.2": "meta-llama/Llama-3.2-3B-Instruct",
     "glm-4": "THUDM/glm-4-9b-chat",
     "glm-4.5": "zai-org/GLM-4.5",
+    "glm-4.7": "zai-org/GLM-4.7",
+    "glm-5": "zai-org/GLM-5",
     "phi-4": "microsoft/Phi-4",
     "kimi-k2-instruct": "moonshotai/Kimi-K2-Instruct",
     "k2-horizon": None,
