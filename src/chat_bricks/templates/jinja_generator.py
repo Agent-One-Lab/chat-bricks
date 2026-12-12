@@ -393,13 +393,22 @@ class JinjaGenerator:
         # Substitute system_message + the two section blocks into the system template:
         # ``_system_template`` for a supplied system message, ``_default_system_template``
         # for the default one.
-        def render(system_template_var: str) -> List[str]:
-            return [
+        def render(system_template_var: str, system_message_given: bool) -> List[str]:
+            process = [
                 "{% if _process_system_message is defined %}",
                 "{% set _processed_system = _process_system_message(_resolved_system_message) %}",
                 "{% else %}",
                 "{% set _processed_system = _resolved_system_message %}",
                 "{% endif %}",
+            ]
+            if self.template.system_policy.separator is not None:
+                template = (
+                    self.template.system_template
+                    if system_message_given
+                    else self.template.default_system_template or self.template.system_template
+                )
+                return process + self._jinja_system_sections(template, system_message_given)
+            return process + [
                 f"{{% set _rendered_system = {system_template_var} | replace('{{system_message}}', _processed_system) | replace('{{tools}}', _tools_block) | replace('{{skills}}', _skills_block) %}}",
                 "{{ _rendered_system }}",
             ]
@@ -413,12 +422,46 @@ class JinjaGenerator:
             "{% else %}",
             "{% set _resolved_system_message = messages[0]['content'][0]['text'] %}",
             "{% endif %}",
-            *render("_system_template"),
+            *render("_system_template", True),
             "{% else %}",
             "{% set _resolved_system_message = _system_message %}",
-            *render("_default_system_template"),
+            *render("_default_system_template", False),
             "{% endif %}",
         ]
+
+    def _jinja_system_sections(self, system_template: str, system_message_given: bool) -> List[str]:
+        """Jinja for a system block built from sections (``SystemPolicy.separator``):
+        the non-empty sections joined with the separator, as ``SystemPolicy.join_sections``."""
+        policy = self.template.system_policy
+        head, fields, tail = policy._sections(system_template, self.template.name)
+        blocks = {
+            "system_message": "_processed_system",
+            "tools": "_tools_block",
+            "skills": "_skills_block",
+        }
+        unsupported = [field for field in fields if field not in blocks]
+        if unsupported:
+            raise NotImplementedError(
+                f"Jinja export is not available yet for template '{self.template.name}': "
+                f"its system sections {unsupported} have no Jinja equivalent."
+            )
+        empty = policy.empty_system_message if system_message_given else "drop"
+        lines = ["{% set _sys = namespace(parts=[]) %}"]
+        for field in fields:
+            var = blocks[field]
+            lines.append(f"{{% if {var} %}}{{% set _sys.parts = _sys.parts + [{var}] %}}")
+            if field == "system_message" and empty == "keep":
+                lines.append("{% else %}{% set _sys.parts = _sys.parts + [''] %}")
+            lines.append("{% endif %}")
+        condition = "_sys.parts"
+        if empty == "block_only":
+            condition += " or not _processed_system"
+        lines += [
+            f"{{% if {condition} %}}",
+            f"{{{{ {head!r} + _sys.parts | join({policy.separator!r}) + {tail!r} }}}}",
+            "{% endif %}",
+        ]
+        return lines
 
     def _jinja_loop_messages(self) -> List[str]:
         """Return Jinja loop that encodes all messages except the first system."""

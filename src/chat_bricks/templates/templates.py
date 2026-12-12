@@ -765,13 +765,11 @@ class Template:
             or self.tool_call_policy is not None
             or self.tool_result_policy is not None
             or self.extra_roles
-            or self.system_policy.separator is not None
         ):
             raise NotImplementedError(
                 f"Jinja export is not available yet for template '{self.name}': it "
-                f"uses a reasoning, tool-call or tool-result policy, extra roles, "
-                f"template arguments or a system-block separator, which the Jinja "
-                f"generator cannot translate. "
+                f"uses a reasoning, tool-call or tool-result policy, extra roles or "
+                f"template arguments, which the Jinja generator cannot translate. "
                 f"Set `chat_template` to supply one."
             )
         return JinjaGenerator(self).generate_jinja_template()

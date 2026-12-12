@@ -2,6 +2,7 @@
 placeholders of system_template), joined only where they are not empty."""
 
 import pytest
+from transformers.utils.chat_template_utils import render_jinja_template
 
 from chat_bricks import Chat, Effort, Keep, ReasoningPolicy, SystemPolicy, Template, TemplateArgumentError
 
@@ -118,6 +119,22 @@ def test_use_system_without_system_message_still_applies():
     assert Chat(template, USER, tools=TOOLS).prompt() == "<sys>EFFORT|TOOLS</sys><user>Q</user>"
 
 
-def test_no_jinja_export_with_a_separator():
-    with pytest.raises(NotImplementedError, match="system-block separator"):
-        sectioned_template(reasoning=None, system_template="<sys>{tools}{system_message}</sys>").jinja_template()
+@pytest.mark.parametrize("empty", ["drop", "block_only", "keep"])
+@pytest.mark.parametrize("tools", [None, TOOLS])
+@pytest.mark.parametrize("system", [None, "", "S"])
+def test_jinja_export_matches(empty, tools, system):
+    """The generated Jinja joins the sections as the Python renderer does."""
+    template = sectioned_template(
+        reasoning=None,
+        system_template="<sys>{system_message}{tools}</sys>",
+        assistant_template="<assistant>{content}{tool_calls}</assistant>",
+        generation_prompt="<assistant>",
+        observations_template="<tool>{observation}</tool>",
+        system_policy=SystemPolicy(separator="|", empty_system_message=empty),
+    )
+    messages = USER if system is None else [{"role": "system", "content": system}] + USER
+    expected = Chat(template, messages, tools=tools).prompt()
+    rendered, _ = render_jinja_template(
+        conversations=[messages], tools=tools, chat_template=template.jinja_template()
+    )
+    assert rendered[0] == expected
