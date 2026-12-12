@@ -1,6 +1,11 @@
+import itertools
 import logging
+import re
 import string
-from typing import TYPE_CHECKING, List
+from typing import TYPE_CHECKING, Dict, List
+
+from ..policies.reasoning_policy import REASONING_PLACEHOLDER, TAG_PLACEHOLDER, Drop, Keep
+from ..policies.tool_call_policy import JsonObject, PerArgument, ToolCallPolicy
 
 if TYPE_CHECKING:
     from .templates import Template
@@ -14,6 +19,9 @@ class JinjaGenerator:
         # GlobalPolicy.trim_content: every message's text without whitespace at
         # either end, as the renderer writes it
         self._trim = bool(template.global_policy and template.global_policy.trim_content)
+        # The template has a reasoning or tool-call policy: assistant turns and the
+        # generation prompt are written from them
+        self._policies = template.reasoning is not None or template.tool_call_policy is not None
 
     def generate_jinja_template(self) -> str:
         """Return a Hugging-Face style chat-template (Jinja-mini dialect).
@@ -30,10 +38,15 @@ class JinjaGenerator:
             The Jinja template string.
         """
 
+        self._check_supported()
         parts: List[str] = []
 
         # 1.  Constant header (always first)
         parts.extend(self._jinja_header_constants())
+
+        # 1.2 Template arguments (enable_thinking, ...), their checks and the
+        #     values derived from them
+        parts.extend(self._jinja_arguments())
 
         # 1.5 Global prefix (e.g. a begin-of-text token), before everything else
         parts.extend(self._jinja_global_prefix())
@@ -80,11 +93,11 @@ class JinjaGenerator:
                 self.template.system_message, tools=None
             )
             default_system = default_system_template.format(
-                system_message=processed_system_message, tools="", skills=""
+                system_message=processed_system_message, tools="", skills="", effort_text=""
             )
         else:
             default_system = default_system_template.format(
-                system_message=self.template.system_message, tools="", skills=""
+                system_message=self.template.system_message, tools="", skills="", effort_text=""
             )
 
         # Split templates
@@ -415,8 +428,13 @@ class JinjaGenerator:
                     else self.template.default_system_template or self.template.system_template
                 )
                 return process + self._jinja_system_sections(template, system_message_given)
+            effort = (
+                " | replace('{effort_text}', _effort_text)"
+                if "{effort_text}" in self._system_templates()
+                else ""
+            )
             return process + [
-                f"{{% set _rendered_system = {system_template_var} | replace('{{system_message}}', _processed_system) | replace('{{tools}}', _tools_block) | replace('{{skills}}', _skills_block) %}}",
+                f"{{% set _rendered_system = {system_template_var} | replace('{{system_message}}', _processed_system) | replace('{{tools}}', _tools_block) | replace('{{skills}}', _skills_block){effort} %}}",
                 "{{ _rendered_system }}",
             ]
 
@@ -446,6 +464,7 @@ class JinjaGenerator:
             "system_message": "_processed_system",
             "tools": "_tools_block",
             "skills": "_skills_block",
+            "effort_text": "_effort_text",
         }
         unsupported = [field for field in fields if field not in blocks]
         if unsupported:
@@ -575,31 +594,11 @@ class JinjaGenerator:
             "{% endif %}",
         ]
 
-    def _jinja_loop_messages(self) -> List[str]:
-        """Return Jinja loop that encodes all messages except the first system."""
-
+    def _jinja_assistant(self) -> List[str]:
+        """Jinja branch for an assistant turn."""
+        if self._policies:
+            return self._jinja_assistant_with_policies()
         return [
-            "{% set _tool_ns = namespace(inserted=False, user_count=0, observations=[]) %}",
-            # Process remaining messages (skip first if it was system)
-            "{% for m in messages %}",
-            "{% if not (loop.first and m['role'] == 'system') %}",
-            "{% if m['role'] == 'user' %}",
-            "{% set _tool_ns.user_count = _tool_ns.user_count + 1 %}",
-            *self._content_text(
-                "{% if item['type'] == 'text'  %}",
-                {"image": "_image_token", "image_url": "_image_token", "video": "_video_token"},
-            ),
-            "{% if tools and ((_tool_placement == 'FIRST_USER' and _tool_ns.user_count == 1) or (_tool_placement == 'LAST_USER' and loop.index0 == _insert_ns.idx)) and not _tool_ns.inserted %}",
-            "{% if _user_template_with_tools is defined %}",
-            "{% set formatted_tools = _fmt_tools(tools) %}",
-            "{{ _user_template_with_tools | replace('{content}', ns.txt) | replace('{tools}', formatted_tools) }}",
-            "{% else %}",
-            "{{ _user_pref }}{{ ns.txt }}{{ _user_suff }}\\n{{ _fmt_tools(tools) }}",
-            "{% endif %}",
-            "{% set _tool_ns.inserted = True %}",
-            "{% else %}",
-            "{{ _user_pref }}{{ ns.txt }}{{ _user_suff }}",
-            "{% endif %}",
             "{% elif m['role'] == 'assistant' %}",
             "{% set ns = namespace(txt='', tool_calls_str='') %}",
             "{% if m['content'] is string %}",
@@ -639,6 +638,34 @@ class JinjaGenerator:
             "{% else %}",
             "{{ _assistant_pref }}{{ ns.txt }}{{ _assistant_suff }}",
             "{% endif %}",
+        ]
+
+    def _jinja_loop_messages(self) -> List[str]:
+        """Return Jinja loop that encodes all messages except the first system."""
+
+        return [
+            "{% set _tool_ns = namespace(inserted=False, user_count=0, observations=[]) %}",
+            # Process remaining messages (skip first if it was system)
+            "{% for m in messages %}",
+            "{% if not (loop.first and m['role'] == 'system') %}",
+            "{% if m['role'] == 'user' %}",
+            "{% set _tool_ns.user_count = _tool_ns.user_count + 1 %}",
+            *self._content_text(
+                "{% if item['type'] == 'text'  %}",
+                {"image": "_image_token", "image_url": "_image_token", "video": "_video_token"},
+            ),
+            "{% if tools and ((_tool_placement == 'FIRST_USER' and _tool_ns.user_count == 1) or (_tool_placement == 'LAST_USER' and loop.index0 == _insert_ns.idx)) and not _tool_ns.inserted %}",
+            "{% if _user_template_with_tools is defined %}",
+            "{% set formatted_tools = _fmt_tools(tools) %}",
+            "{{ _user_template_with_tools | replace('{content}', ns.txt) | replace('{tools}', formatted_tools) }}",
+            "{% else %}",
+            "{{ _user_pref }}{{ ns.txt }}{{ _user_suff }}\\n{{ _fmt_tools(tools) }}",
+            "{% endif %}",
+            "{% set _tool_ns.inserted = True %}",
+            "{% else %}",
+            "{{ _user_pref }}{{ ns.txt }}{{ _user_suff }}",
+            "{% endif %}",
+            *self._jinja_assistant(),
             *self._jinja_later_system_message(),
             "{% elif m['role'] == 'tool' %}",
             "{% if loop.first or messages[loop.index0 - 1]['role'] != 'tool' %}",
@@ -672,6 +699,25 @@ class JinjaGenerator:
     def _jinja_generation_block(self) -> List[str]:
         """Return Jinja code that appends the generation prefix when requested."""
 
+        reasoning = self.template.reasoning
+        if reasoning is not None:
+            # The role header and the prefill the arguments choose, as
+            # ``Renderer._encode_generation_prompt``.
+            prompt = self.template.generation_prompt or self._assistant_head()
+            if "{think_prefill}" not in prompt:
+                prompt += "{think_prefill}"
+            before, after = prompt.split("{think_prefill}", 1)
+            prefill_on = repr(reasoning.prefill_on())
+            prefill = (
+                prefill_on
+                if reasoning.off is None
+                else f"({prefill_on} if _enable_thinking else {reasoning.off!r})"
+            )
+            return [
+                "{% if add_generation_prompt %}",
+                f"{{{{ {before!r} ~ {prefill} ~ {after!r} }}}}",
+                "{% endif %}",
+            ]
         return [
             "{% if add_generation_prompt %}",
             "{% if _generation_prompt is not none %}",
@@ -681,3 +727,361 @@ class JinjaGenerator:
             "{% endif %}",
             "{% endif %}",
         ]
+
+    # ------------------------------------------------------------------
+    # Reasoning and tool-call policies
+    # ------------------------------------------------------------------
+
+    def _unsupported(self, what: str) -> NotImplementedError:
+        return NotImplementedError(
+            f"Jinja export is not available yet for template '{self.template.name}': "
+            f"it uses {what}, which the Jinja generator cannot translate. "
+            f"Set `chat_template` to supply one."
+        )
+
+    def _check_supported(self):
+        """Raise ``NotImplementedError`` for an option of the reasoning or tool-call
+        policy that has no Jinja translation yet, so that nothing is written that
+        would render differently from the renderer."""
+        template = self.template
+        reasoning = template.reasoning
+        if reasoning is not None:
+            if reasoning.effort is not None or TAG_PLACEHOLDER in reasoning.think_block:
+                raise self._unsupported("reasoning effort levels")
+            if isinstance(reasoning.history, Keep):
+                raise self._unsupported("a Keep reasoning history")
+            history = reasoning.history
+            if isinstance(history, Drop) and (
+                history.unless_tools
+                or tuple(history.boundary_roles) != ("user",)
+                or history.also_drop_roles
+            ):
+                raise self._unsupported(
+                    "Drop(unless_tools, boundary_roles or also_drop_roles)"
+                )
+            if reasoning.require_reasoning:
+                raise self._unsupported("require_reasoning")
+            if template.tool_call_policy is None and (
+                template.single_tool_call_template or template.tool_calls_template
+            ):
+                raise self._unsupported("a reasoning policy with tool-call bricks")
+        aliases = template.aliases
+        if aliases is not None:
+            if aliases.message_effort:
+                raise self._unsupported("Aliases.message_effort")
+            for native, (shared, _) in aliases.arguments.items():
+                if reasoning is None or shared not in ("enable_thinking", "preserve_thinking"):
+                    raise self._unsupported(f"the argument alias '{native}' for '{shared}'")
+        processor = template.assistant_policy.content_processor
+        if self._policies and processor is not None and not hasattr(processor, "jinja"):
+            raise self._unsupported("an assistant content processor without a jinja() form")
+        policy = template.tool_call_policy
+        if policy is not None:
+            if not isinstance(policy, ToolCallPolicy):
+                raise self._unsupported("a tool-call policy chosen by an argument")
+            if policy.require_object_arguments:
+                raise self._unsupported("require_object_arguments")
+            if policy.instructions or "{call_instructions}" in self._system_templates():
+                raise self._unsupported("call instructions")
+            self._fields(policy.tool_call, {"name", "arguments"}, "tool_call")
+            self._fields(policy.tool_calls, {"tool_call"}, "tool_calls")
+            arguments = policy.arguments
+            if isinstance(arguments, JsonObject):
+                if not arguments.raw_strings:
+                    raise self._unsupported("JsonObject(raw_strings=False)")
+            elif isinstance(arguments, PerArgument):
+                if arguments.type_from is not None:
+                    raise self._unsupported("PerArgument(type_from=...)")
+                if arguments.unparsed_string != "reject":
+                    raise self._unsupported(
+                        f"PerArgument(unparsed_string={arguments.unparsed_string!r})"
+                    )
+                self._fields(arguments.argument, {"key", "value", "is_string"}, "argument")
+            else:
+                raise self._unsupported(f"tool-call arguments {type(arguments).__name__}")
+
+    def _fields(self, text: str, allowed: set, where: str):
+        """``ToolCallPolicy`` strings substitute only their own placeholders (see
+        ``fill``); any other ``{name}`` is written as is."""
+        names = set(re.findall(r"(?<!\{)\{(\w+)\}(?!\})", text))
+        used = names & {"name", "arguments", "id", "index", "tool_call", "key", "value", "is_string", "type"}
+        if used - allowed:
+            raise self._unsupported(f"the placeholders {sorted(used - allowed)} in {where}")
+
+    def _system_templates(self) -> str:
+        return (self.template.system_template or "") + (self.template.default_system_template or "")
+
+    def _assistant_head(self) -> str:
+        return self.template.assistant_template.split("{think_block}")[0]
+
+    @staticmethod
+    def _fill_expr(text: str, values: Dict[str, str]) -> str:
+        """A Jinja expression for ``fill(text, ...)``: ``{name}`` placeholders
+        become the given expressions, ``{{``/``}}`` become braces, any other text
+        stays as it is."""
+        names = "|".join(re.escape(name) for name in values)
+        pattern = re.compile(r"\{\{|\}\}" + (r"|\{(" + names + r")\}" if names else ""))
+        pieces, literal, last = [], "", 0
+        for match in pattern.finditer(text):
+            literal += text[last:match.start()]
+            last = match.end()
+            if match.group(0) in ("{{", "}}"):
+                literal += match.group(0)[0]
+                continue
+            if literal:
+                pieces.append(repr(literal))
+                literal = ""
+            pieces.append(f"({values[match.group(1)]})")
+        literal += text[last:]
+        if literal:
+            pieces.append(repr(literal))
+        return " ~ ".join(pieces) if pieces else "''"
+
+    @staticmethod
+    def _format_expr(text: str, values: Dict[str, str]) -> str:
+        """A Jinja expression for ``text.format(...)`` with the given expressions."""
+        pieces = []
+        for literal, field, _, _ in string.Formatter().parse(text):
+            if literal:
+                pieces.append(repr(literal))
+            if field is not None:
+                pieces.append(f"({values[field]})")
+        return " ~ ".join(pieces) if pieces else "''"
+
+    @staticmethod
+    def _literal(value) -> str:
+        return repr(value)
+
+    def _jinja_arguments(self) -> List[str]:
+        """Jinja that reads ``enable_thinking`` and ``preserve_thinking`` (and their
+        native names), checks them as the renderer does, and computes the last
+        user message and whether earlier reasoning is dropped."""
+        lines: List[str] = []
+        if "{effort_text}" in self._system_templates() or self.template.reasoning is not None:
+            lines.append("{% set _effort_text = '' %}")
+        reasoning = self.template.reasoning
+        if reasoning is None:
+            return lines
+        name = self.template.name
+        natives: Dict[str, list] = {}
+        if self.template.aliases is not None:
+            for native, (shared, mapping) in self.template.aliases.arguments.items():
+                natives.setdefault(shared, []).append((native, mapping))
+        defaults = {
+            "enable_thinking": reasoning.default_enable_thinking,
+            "preserve_thinking": reasoning.default_preserve_thinking,
+        }
+        for shared, default in defaults.items():
+            var = "_" + shared
+            sources = [shared] + [native for native, _ in natives.get(shared, [])]
+            for a, b in itertools.combinations(sources, 2):
+                message = (
+                    f"'{b}' and '{a}' set the same switch ('{shared}') for template "
+                    f"'{name}'; pass only one."
+                )
+                lines.append(
+                    f"{{% if {a} is defined and {b} is defined %}}"
+                    f"{{{{ raise_exception({message!r}) }}}}{{% endif %}}"
+                )
+            lines.append(f"{{% set {var} = {self._literal(default)} %}}")
+            lines.append(f"{{% if {shared} is defined %}}{{% set {var} = {shared} %}}{{% endif %}}")
+            for native, mapping in natives.get(shared, []):
+                branches = "".join(
+                    f"{{% {'if' if i == 0 else 'elif'} {native} == {self._literal(value)} %}}"
+                    f"{{% set {var} = {self._literal(target)} %}}"
+                    for i, (value, target) in enumerate(mapping.items())
+                )
+                message = (
+                    f" is not supported for template '{name}'. "
+                    f"Allowed values: {list(mapping)!r}."
+                )
+                lines.append(
+                    f"{{% if {native} is defined %}}{branches}{{% else %}}"
+                    f"{{{{ raise_exception({native + '='!r} ~ ({native} | string) ~ {message!r}) }}}}"
+                    f"{{% endif %}}{{% endif %}}"
+                )
+            message = f"Argument '{shared}' must be a boolean for template '{name}'."
+            lines.append(
+                f"{{% if {var} is not boolean %}}{{{{ raise_exception({message!r}) }}}}{{% endif %}}"
+            )
+        if reasoning.off is None:
+            message = (
+                f"Template '{name}' cannot turn thinking off "
+                f"(enable_thinking=False is not supported)."
+            )
+            lines.append(
+                f"{{% if not _enable_thinking %}}{{{{ raise_exception({message!r}) }}}}{{% endif %}}"
+            )
+        # The last user message; assistant turns before it are earlier turns.
+        lines += [
+            "{% set _r = namespace(boundary=-1) %}",
+            "{% for _m in messages %}{% if _m['role'] == 'user' %}"
+            "{% set _r.boundary = loop.index0 %}{% endif %}{% endfor %}",
+        ]
+        # ReasoningPolicy.drops_history
+        drop = "not _preserve_thinking"
+        if reasoning.past_thinking_from == "argument":
+            drop = f"_enable_thinking and {drop}"
+        lines.append(f"{{% set _drop = {drop} %}}")
+        return lines
+
+    def _jinja_assistant_with_policies(self) -> List[str]:
+        """Jinja for an assistant turn written from the reasoning and tool-call
+        policies, as ``Renderer._encode_assistant_with_reasoning``."""
+        reasoning = self.template.reasoning
+        if reasoning is not None:
+            # Renderer._raw_message_parts: the content flattened to text.
+            text = [
+                "{% if m['content'] is none %}{% set ns = namespace(txt='') %}{% else %}",
+                *self._content_text(
+                    "{% if item['type'] == 'text' %}",
+                    {"image": "_image_token", "image_url": "_image_token", "video": "_video_token"},
+                ),
+                "{% endif %}",
+            ]
+        else:
+            # Renderer._encode_assistant_message: a string, or exactly one part
+            # (content None counts as "" in a turn with tool calls).
+            message = "Assistant message must have exactly one content part"
+            text = [
+                "{% if m['content'] is string %}"
+                f"{{% set ns = namespace(txt=m['content']{' | trim' if self._trim else ''}) %}}",
+                "{% elif m['content'] is none and 'tool_calls' in m %}{% set ns = namespace(txt='') %}",
+                "{% elif m['content'] is none or m['content'] | length != 1 %}"
+                f"{{{{ raise_exception({message!r}) }}}}",
+                "{% else %}"
+                f"{{% set ns = namespace(txt=m['content'][0]['text']{' | trim' if self._trim else ''}) %}}",
+                "{% endif %}",
+            ]
+        lines = [
+            "{% elif m['role'] == 'assistant' %}",
+            *text,
+            "{% set _a = namespace(txt=ns.txt, reasoning='', think='', calls='') %}",
+        ]
+        if reasoning is not None:
+            lines += self._jinja_think_block(reasoning)
+        lines.append(
+            "{% if _process_assistant_content is defined %}"
+            "{% set _a.txt = _process_assistant_content(_a.txt) %}{% endif %}"
+        )
+        if self.template.tool_call_policy is not None:
+            lines += self._jinja_tool_calls(self.template.tool_call_policy)
+        assistant = self._format_expr(
+            self.template.assistant_template,
+            {"think_block": "_a.think", "content": "_a.txt", "tool_calls": "_a.calls"},
+        )
+        lines.append(f"{{{{ {assistant} }}}}")
+        return lines
+
+    def _jinja_think_block(self, reasoning) -> List[str]:
+        """Jinja that sets ``_a.reasoning`` and ``_a.think`` (and strips the text
+        after the block), as ``Renderer._message_parts`` and ``ReasoningPolicy.state``."""
+        strip = reasoning.strip
+        lstrip = f".lstrip({strip!r})" if strip else ""
+        rstrip = f".rstrip({strip!r})" if strip else ""
+        lines = [
+            "{% if m['reasoning_content'] is string %}{% set _a.reasoning = m['reasoning_content'] %}",
+            "{% elif m['reasoning'] is string %}{% set _a.reasoning = m['reasoning'] %}",
+        ]
+        if reasoning.inline_tags is not None:
+            open_tag, close_tag = reasoning.inline_tags
+            lines += [
+                f"{{% elif {close_tag!r} in _a.txt %}}",
+                f"{{% set _a.reasoning = _a.txt.split({close_tag!r})[0]{rstrip}.split({open_tag!r})[-1]{lstrip} %}}",
+                f"{{% set _a.txt = _a.txt.split({close_tag!r})[-1]{lstrip} %}}",
+            ]
+        lines.append("{% endif %}")
+        if self._trim:
+            lines.append("{% set _a.reasoning = _a.reasoning | trim %}")
+        head, tail = reasoning.think_block.split(REASONING_PLACEHOLDER)
+        shown = (
+            f"{{% set _a.think = {head!r} ~ _a.reasoning{f'.strip({strip!r})' if strip else ''} ~ {tail!r} %}}"
+            + (f"{{% set _a.txt = _a.txt{lstrip} %}}" if strip else "")
+        )
+        dropped = f"{{% set _a.think = {reasoning.leaves()!r} %}}"
+        off = (
+            f"{{% set _a.think = {reasoning.off!r} %}}"
+            + (f"{{% set _a.txt = _a.txt{lstrip} %}}" if strip else "")
+        )
+        before = "_drop and loop.index0 < _r.boundary"
+        if reasoning.past_thinking_from == "message":
+            lines += [f"{{% if {before} %}}", dropped, "{% elif _a.reasoning %}", shown]
+            if reasoning.empty_think_block == "every_turn":
+                lines += ["{% else %}", off]
+            else:
+                lines += ["{% elif loop.last %}", off, "{% else %}", dropped]
+            lines.append("{% endif %}")
+        else:
+            if reasoning.off is not None:
+                lines += ["{% if not _enable_thinking %}", off, f"{{% elif {before} %}}"]
+            else:
+                lines.append(f"{{% if {before} %}}")
+            lines += [dropped, "{% else %}", shown, "{% endif %}"]
+        return lines
+
+    def _jinja_tool_calls(self, policy: ToolCallPolicy) -> List[str]:
+        """Jinja that sets ``_a.calls`` from the turn's tool calls, as
+        ``ToolCallPolicy.render``."""
+        arguments = policy.arguments
+        json_options = (
+            f"ensure_ascii={arguments.json.ensure_ascii!r}, "
+            f"separators={arguments.json.separators!r}, "
+            f"sort_keys={arguments.json.sort_keys!r}"
+        )
+        lines = [
+            "{% if m['tool_calls'] %}",
+            "{% set _c = namespace(items=[]) %}",
+            "{% for _tc in m['tool_calls'] %}",
+            "{% set _f = _tc['function'] if 'function' in _tc else _tc %}",
+            "{% set _args = _f['arguments'] if 'arguments' in _f else {} %}",
+            "{% if _args is none %}{% set _args = {} %}{% endif %}",
+        ]
+        if isinstance(arguments, JsonObject):
+            lines.append(
+                "{% if _args is string %}{% set _args_text = _args %}"
+                f"{{% else %}}{{% set _args_text = _args | tojson({json_options}) %}}{{% endif %}}"
+            )
+        else:
+            not_parsed = (
+                "' must be an object to be written one per argument; the generated "
+                "chat template cannot parse a JSON string."
+            )
+            not_object = "' must be an object to be written one per argument."
+            if arguments.strings == "verbatim":
+                string_value = "_v"
+            else:
+                string_value = f"_v | tojson({json_options})"
+            if arguments.scalars == "python":
+                other_value = (
+                    f"(_v | tojson({json_options}) if _v is mapping or _v is iterable "
+                    f"else _v | string)"
+                )
+            else:
+                other_value = f"_v | tojson({json_options})"
+            argument = self._fill_expr(
+                arguments.argument, {"key": "_k", "value": "_val", "is_string": "_is"}
+            )
+            lines += [
+                "{% if _args is string %}{{ raise_exception(\"Arguments of tool call '\" ~ _f['name'] ~ "
+                f"{not_parsed!r}) }}}}{{% endif %}}",
+                "{% if _args is not mapping %}{{ raise_exception(\"Arguments of tool call '\" ~ _f['name'] ~ "
+                f"{not_object!r}) }}}}{{% endif %}}",
+                "{% set _p = namespace(items=[]) %}",
+                "{% for _k, _v in _args.items() %}",
+                f"{{% if _v is string %}}{{% set _val = {string_value} %}}{{% set _is = 'true' %}}",
+                f"{{% else %}}{{% set _val = {other_value} %}}{{% set _is = 'false' %}}{{% endif %}}",
+                f"{{% set _p.items = _p.items + [{argument}] %}}",
+                "{% endfor %}",
+                f"{{% set _args_text = _p.items | join({arguments.separator!r}) %}}",
+            ]
+        call = self._fill_expr(policy.tool_call, {"name": "_f['name']", "arguments": "_args_text"})
+        block = self._fill_expr(
+            policy.tool_calls, {"tool_call": f"_c.items | join({policy.separator!r})"}
+        )
+        lines += [
+            f"{{% set _c.items = _c.items + [{call}] %}}",
+            "{% endfor %}",
+            f"{{% set _a.calls = ({policy.after_content!r} if _a.txt else '') ~ {block} %}}",
+            "{% endif %}",
+        ]
+        return lines

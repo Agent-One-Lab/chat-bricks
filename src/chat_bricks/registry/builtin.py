@@ -8,6 +8,7 @@ from ..policies import (Aliases, Argument, AssistantPolicy, By, Drop, Effort,
                         Qwen25AssistantContentProcessor, ReasoningPolicy,
                         SystemPolicy, ToolCallPolicy, ToolMainContentProcessor,
                         ToolPolicy, ToolResultPolicy)
+from ..policies.assistant_policy import AssistantContentProcessor
 from ..policies.k2 import K2ArgumentType, K2ToolPresentation
 from ..policies.k2 import official_template as k2_official_template
 from ..templates import Template
@@ -395,11 +396,19 @@ register_template(
     )
 )
 
-def _glm_reply_text(text: str) -> str:
-    """GLM-4.5 writes a reply's text stripped, after a newline, and nothing for
-    an empty reply."""
-    text = (text or "").strip()
-    return "\n" + text if text else ""
+class _GLMReplyText(AssistantContentProcessor):
+    """GLM writes a reply's text stripped, after ``prefix``, and nothing for an
+    empty reply (GLM-4.5: ``prefix="\\n"``)."""
+
+    def __init__(self, prefix: str = ""):
+        self.prefix = prefix
+
+    def __call__(self, text: str) -> str:
+        text = (text or "").strip()
+        return self.prefix + text if text else ""
+
+    def jinja(self) -> str:
+        return f"{{% if content | trim %}}{{{{ {self.prefix!r} ~ (content | trim) }}}}{{% endif %}}"
 
 
 # GLM-4.5 (also GLM-4.5-Air and GLM-4.6, which ship the same chat template),
@@ -433,7 +442,7 @@ register_template(
         user_template="<|user|>\n{content}",
         assistant_template="<|assistant|>{think_block}{content}{tool_calls}",
         generation_prompt="<|assistant|>{think_prefill}",
-        assistant_policy=AssistantPolicy(content_processor=_glm_reply_text),
+        assistant_policy=AssistantPolicy(content_processor=_GLMReplyText("\n")),
         reasoning=ReasoningPolicy(
             think_block="\n<think>{reasoning_content}</think>",
             # Thinking on: the prompt ends at `<|assistant|>`.
