@@ -64,6 +64,60 @@ def test_separator_and_system_message_with_tools_cannot_be_combined():
         )
 
 
+EMPTY_SYSTEM = [{"role": "system", "content": ""}] + USER
+
+
+@pytest.mark.parametrize(
+    "empty,tools,block",
+    [
+        ("drop", None, ""),
+        ("drop", TOOLS, "<sys>TOOLS</sys>"),
+        ("block_only", None, "<sys></sys>"),
+        ("block_only", TOOLS, "<sys>TOOLS</sys>"),
+        ("keep", None, "<sys></sys>"),
+        ("keep", TOOLS, "<sys>TOOLS|</sys>"),
+    ],
+)
+def test_empty_system_message(empty, tools, block):
+    template = sectioned_template(
+        system_policy=SystemPolicy(separator="|", empty_system_message=empty)
+    )
+    prompt = Chat(template, EMPTY_SYSTEM, tools=tools).prompt(reasoning_effort="medium")
+    assert prompt == block + "<user>Q</user>"
+
+
+@pytest.mark.parametrize("empty", ["drop", "block_only", "keep"])
+def test_empty_system_message_does_not_apply_without_a_system_message(empty):
+    template = sectioned_template(
+        system_policy=SystemPolicy(separator="|", empty_system_message=empty)
+    )
+    assert Chat(template, USER).prompt(reasoning_effort="medium") == "<user>Q</user>"
+
+
+def test_empty_system_message_defaults_to_drop():
+    assert SystemPolicy(separator="|").empty_system_message == "drop"
+
+
+def test_empty_system_message_needs_a_separator():
+    with pytest.raises(TemplateArgumentError, match="only with a separator"):
+        SystemPolicy(empty_system_message="keep")
+
+
+def test_empty_system_message_rejects_unknown_values():
+    with pytest.raises(TemplateArgumentError, match="must be one of"):
+        SystemPolicy(separator="|", empty_system_message="always")
+
+
+def test_use_system_without_system_message_still_applies():
+    """Without a system message or tools there is no block, even though the
+    effort text would fill one."""
+    template = sectioned_template(
+        system_policy=SystemPolicy(separator="|", use_system_without_system_message=False)
+    )
+    assert Chat(template, USER).prompt() == "<user>Q</user>"
+    assert Chat(template, USER, tools=TOOLS).prompt() == "<sys>EFFORT|TOOLS</sys><user>Q</user>"
+
+
 def test_no_jinja_export_with_a_separator():
     with pytest.raises(NotImplementedError, match="system-block separator"):
         sectioned_template(reasoning=None, system_template="<sys>{tools}{system_message}</sys>").jinja_template()

@@ -6,6 +6,8 @@ from typing import Callable, Dict, List, Tuple
 
 from .arguments import TemplateArgumentError
 
+_EMPTY_SYSTEM_MESSAGE = ("drop", "block_only", "keep")
+
 
 @dataclasses.dataclass
 class SystemPolicy:
@@ -23,10 +25,34 @@ class SystemPolicy:
     # Text between the sections of the system block: the placeholders of
     # ``system_template`` (e.g. ``{effort_text}{tools}{system_message}``), which
     # must stand next to each other. Empty sections are skipped, and the block is
-    # written only if some section is not empty; ``use_system_without_system_message``
-    # and ``system_message_with_tools`` then do not apply (the latter must be None).
-    # None: the template is filled as written.
+    # written only if some section is not empty (see ``empty_system_message`` for
+    # a system message given as ""). ``system_message_with_tools`` must then be
+    # None. None: the template is filled as written.
     separator: str = None
+    # With a ``separator``, how a system message given as "" is treated (only
+    # with a separator; defaults to "drop" there):
+    #   "drop"       as if there were no system message
+    #   "block_only" the block is written, but the message is not a section, so
+    #                no separator stands next to it
+    #   "keep"       a section like any other: the block is written, and the
+    #                separator stands between it and the next section
+    empty_system_message: str = None
+
+    def __post_init__(self):
+        if self.separator is None:
+            if self.empty_system_message is not None:
+                raise TemplateArgumentError(
+                    "SystemPolicy.empty_system_message applies only with a separator."
+                )
+            return
+        if self.empty_system_message is None:
+            self.empty_system_message = "drop"
+        if self.empty_system_message not in _EMPTY_SYSTEM_MESSAGE:
+            raise TemplateArgumentError(
+                f"SystemPolicy.empty_system_message must be one of "
+                f"{', '.join(map(repr, _EMPTY_SYSTEM_MESSAGE))}, "
+                f"not {self.empty_system_message!r}."
+            )
 
     def check_sections(self, system_template: str, template_name: str) -> None:
         """With a ``separator``, the system template must be ``head`` + adjacent
@@ -41,13 +67,21 @@ class SystemPolicy:
             )
         self._sections(system_template, template_name)
 
-    def join_sections(self, system_template: str, values: Dict[str, str]) -> str:
+    def join_sections(
+        self, system_template: str, values: Dict[str, str], system_message_given: bool = False
+    ) -> str:
         """The system block: non-empty sections joined with ``separator``, or ""
-        when every section is empty."""
+        when there are none. ``system_message_given``: the conversation starts
+        with a system message, so ``empty_system_message`` applies when it is ""."""
         head, fields, tail = self._sections(system_template)
-        parts = [values.get(field, "") for field in fields]
-        parts = [part for part in parts if part]
-        if not parts:
+        empty_given = system_message_given and not values.get("system_message")
+        parts = []
+        for field in fields:
+            value = values.get(field, "")
+            if value or (field == "system_message" and empty_given
+                         and self.empty_system_message == "keep"):
+                parts.append(value)
+        if not parts and not (empty_given and self.empty_system_message == "block_only"):
             return ""
         return head + self.separator.join(parts) + tail
 

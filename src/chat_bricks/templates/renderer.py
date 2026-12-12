@@ -631,8 +631,7 @@ class Renderer:
         logger.debug(
             f"[Template] Encoding system message default for template: {self.template.name}"
         )
-        separated = self.template.system_policy.separator is not None
-        if not self.template.system_policy.use_system_without_system_message and not separated:
+        if not self.template.system_policy.use_system_without_system_message:
             if tools is None:
                 return ""
             else:
@@ -668,15 +667,23 @@ class Renderer:
                 system_message, tools=tools
             )
 
-        return self._format_system_template(system_message, tools=tools, skills=skills)
+        return self._format_system_template(
+            system_message, tools=tools, skills=skills, system_message_given=True
+        )
 
     def _format_system_template(
-        self, system_message: str, tools=None, skills: str = "", system_template: str = None
+        self,
+        system_message: str,
+        tools=None,
+        skills: str = "",
+        system_template: str = None,
+        system_message_given: bool = False,
     ) -> str:
         """Apply ``system_template`` (or the given override), passing ``tools=`` /
         ``skills=`` so templates that opt in to the placeholders get them filled.
         ``str.format()`` silently ignores extra kwargs, so templates without those
-        placeholders are fine.
+        placeholders are fine. ``system_message_given``: the conversation starts
+        with a system message (rather than using the template's default).
         """
         policy = self.template.system_policy
         system_template = system_template or self.template.system_template
@@ -687,7 +694,7 @@ class Renderer:
             **self._slots(),
         )
         if policy.separator is not None:
-            return policy.join_sections(system_template, values)
+            return policy.join_sections(system_template, values, system_message_given)
         with_tools = policy.system_message_with_tools
         if with_tools and tools and system_message:
             values["system_message"] = with_tools.format(system_message=system_message)
