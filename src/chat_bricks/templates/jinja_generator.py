@@ -746,8 +746,14 @@ class JinjaGenerator:
         template = self.template
         reasoning = template.reasoning
         if reasoning is not None:
-            if reasoning.effort is not None or TAG_PLACEHOLDER in reasoning.think_block:
-                raise self._unsupported("reasoning effort levels")
+            effort = reasoning.effort
+            if TAG_PLACEHOLDER in reasoning.think_block or (effort is not None and effort.tag):
+                raise self._unsupported("effort tags")
+            if effort is not None and effort.text and (
+                "{effort_text}" in (template.tools_template or "")
+                or "{effort_text}" in ((template.global_policy and template.global_policy.prefix) or "")
+            ):
+                raise self._unsupported("effort text outside the system block")
             if isinstance(reasoning.history, Keep):
                 raise self._unsupported("a Keep reasoning history")
             history = reasoning.history
@@ -770,6 +776,7 @@ class JinjaGenerator:
             if aliases.message_effort:
                 raise self._unsupported("Aliases.message_effort")
             for native, (shared, _) in aliases.arguments.items():
+                # Only the switches the prelude reads have native names here.
                 if reasoning is None or shared not in ("enable_thinking", "preserve_thinking"):
                     raise self._unsupported(f"the argument alias '{native}' for '{shared}'")
         processor = template.assistant_policy.content_processor
@@ -904,6 +911,26 @@ class JinjaGenerator:
             lines.append(
                 f"{{% if {var} is not boolean %}}{{{{ raise_exception({message!r}) }}}}{{% endif %}}"
             )
+        effort = reasoning.effort
+        if effort is not None:
+            # Argument("reasoning_effort", choices=levels, default=default)
+            message = (
+                f" is not supported for template '{name}'. "
+                f"Allowed values: {effort.levels!r}."
+            )
+            lines += [
+                f"{{% set _reasoning_effort = {effort.default!r} %}}",
+                "{% if reasoning_effort is defined %}{% set _reasoning_effort = reasoning_effort %}{% endif %}",
+                f"{{% if _reasoning_effort not in {effort.levels!r} %}}"
+                f"{{{{ raise_exception('reasoning_effort=' ~ (_reasoning_effort | string) ~ {message!r}) }}}}"
+                "{% endif %}",
+            ]
+            if effort.text:
+                # ReasoningPolicy.effort_text
+                text = f"{dict(effort.text)!r}.get(_reasoning_effort, '')"
+                if effort.needs_thinking:
+                    text = f"({text} if _enable_thinking else '')"
+                lines.append(f"{{% set _effort_text = {text} %}}")
         if reasoning.off is None:
             message = (
                 f"Template '{name}' cannot turn thinking off "
@@ -979,7 +1006,18 @@ class JinjaGenerator:
         strip = reasoning.strip
         lstrip = f".lstrip({strip!r})" if strip else ""
         rstrip = f".rstrip({strip!r})" if strip else ""
-        lines = [
+        lines = []
+        effort = reasoning.effort
+        if effort is not None:
+            # ReasoningPolicy.message_level: a level the message records must be allowed.
+            message = f", which is not one of the levels {effort.levels!r}."
+            lines.append(
+                "{% if m['reasoning_effort'] is defined and m['reasoning_effort'] is not none "
+                f"and m['reasoning_effort'] not in {effort.levels!r} %}}"
+                "{{ raise_exception('Message records reasoning_effort=' ~ (m['reasoning_effort'] | string) ~ "
+                f"{message!r}) }}}}{{% endif %}}"
+            )
+        lines += [
             "{% if m['reasoning_content'] is string %}{% set _a.reasoning = m['reasoning_content'] %}",
             "{% elif m['reasoning'] is string %}{% set _a.reasoning = m['reasoning'] %}",
         ]

@@ -12,8 +12,9 @@ import jinja2
 import pytest
 from transformers.utils.chat_template_utils import render_jinja_template
 
-from chat_bricks import (Aliases, Chat, ConversationError, Drop, GlobalPolicy, Json, JsonObject, PerArgument,
-                         ReasoningPolicy, SystemPolicy, Template, ToolCallPolicy, get_template)
+from chat_bricks import (Aliases, Chat, ConversationError, Drop, Effort, GlobalPolicy, Json, JsonObject, PerArgument,
+                         ReasoningPolicy, SystemPolicy, Template, TemplateArgumentError, ToolCallPolicy,
+                         get_template)
 from chat_bricks.templates.jinja_generator import JinjaGenerator
 
 TOOLS = [
@@ -90,7 +91,7 @@ def _outcome(render):
     """The prompt, or that rendering was refused."""
     try:
         return render()
-    except (ConversationError, jinja2.exceptions.TemplateError):
+    except (ConversationError, TemplateArgumentError, jinja2.exceptions.TemplateError):
         return "refused"
 
 
@@ -135,6 +136,15 @@ SETTINGS = {
         "default": {},
         "thinking off": {"enable_thinking": False},
         "keep thinking": {"preserve_thinking": True},
+    },
+    "qwen3.8": {
+        "default": {},
+        "thinking off": {"enable_thinking": False},
+        "xhigh": {"reasoning_effort": "xhigh"},
+        "medium": {"reasoning_effort": "medium"},
+        "low": {"reasoning_effort": "low"},
+        "low, thinking off": {"enable_thinking": False, "reasoning_effort": "low"},
+        "drop thinking": {"preserve_thinking": False},
     },
 }
 # Settings only chat-bricks has.
@@ -195,7 +205,7 @@ def test_thinking_off_is_refused_without_an_off_form():
         _render(_generated(get_template("glm-4.5")), [user("Hi")], None, {"enable_thinking": False})
 
 
-@pytest.mark.parametrize("name", ["deepseek-v4", "deepseek-v4.1", "k2-horizon", "qwen3.8"])
+@pytest.mark.parametrize("name", ["deepseek-v4", "deepseek-v4.1", "k2-horizon"])
 def test_options_without_a_translation_are_refused(name):
     with pytest.raises(NotImplementedError, match="cannot translate"):
         _generated(get_template(name))
@@ -254,10 +264,32 @@ TOYS = {
             arguments=JsonObject(json=Json(ensure_ascii=True, separators=(",", ":"), sort_keys=True)),
         )
     ),
+    "effort": toy(
+        reasoning=_reasoning(
+            effort=Effort(levels=["low", "medium", "high"], default="medium", text={"low": "<low/>", "high": "<high/>"}, needs_thinking=True)
+        ),
+        system_template="<sys>{effort_text}{system_message}{tools}</sys>",
+    ),
+    "effort without needs_thinking, in sections": toy(
+        reasoning=_reasoning(
+            effort=Effort(levels=["low", "high"], default="high", text={"low": "Be quick.", "high": "Be thorough."})
+        ),
+        system_template="<sys>{effort_text}{tools}{system_message}</sys>",
+        system_policy=SystemPolicy(separator="\n\n", system_message_anywhere=True),
+    ),
+    "integer effort levels": toy(
+        reasoning=_reasoning(
+            effort=Effort(levels=["max", *range(1, 4)], default=2, text={"max": "Budget max. ", 1: "Budget 1. ", 3: "Budget 3. "}, needs_thinking=True)
+        ),
+        system_template="<sys>{effort_text}{system_message}{tools}</sys>",
+    ),
     "tool calls without reasoning": toy(reasoning=None, assistant_template="<assistant>{content}{tool_calls}</assistant>", generation_prompt="<assistant>"),
 }
 TOY_SETTINGS = {
     "default": {},
+    "effort low": {"reasoning_effort": "low"},
+    "effort low, thinking off": {"reasoning_effort": "low", "enable_thinking": False},
+    "effort 3": {"reasoning_effort": 3},
     "thinking on": {"enable_thinking": True},
     "thinking off": {"enable_thinking": False},
     "keep thinking": {"preserve_thinking": True},
@@ -277,6 +309,8 @@ def test_toy_generated_jinja_matches_renderer(name, conversation, setting):
     kwargs = TOY_SETTINGS[setting]
     if template.reasoning is None and kwargs:
         pytest.skip("no reasoning arguments without a reasoning policy")
+    if "reasoning_effort" in kwargs and template.reasoning.effort is None:
+        pytest.skip("no effort argument without effort levels")
     messages, tools = TOY_CONVERSATIONS[conversation]
     _assert_same(template, _generated(template), messages, tools, kwargs)
 
@@ -309,13 +343,35 @@ def test_argument_aliases(kwargs):
     ],
 )
 def test_bad_arguments_are_refused(kwargs, match):
+    """Refused by the generated Jinja (the renderer refuses them too)."""
     with pytest.raises(jinja2.exceptions.TemplateError, match=match):
         _render(_generated(ALIASED), [user("Hi")], None, kwargs)
+
+
+@pytest.mark.parametrize("name", ["effort", "integer effort levels"])
+@pytest.mark.parametrize(
+    "kwargs,messages",
+    [
+        ({"reasoning_effort": "extreme"}, [user("Hi")]),
+        ({"reasoning_effort": None}, [user("Hi")]),
+        ({}, [user("Hi"), {"role": "assistant", "content": "Hello", "reasoning_effort": "extreme"}, user("Why?")]),
+    ],
+)
+def test_bad_effort_levels_are_refused(name, kwargs, messages):
+    template = TOYS[name]
+    assert _outcome(lambda: _ours(template, messages, None, kwargs)) == "refused"
+    with pytest.raises(jinja2.exceptions.TemplateError, match="reasoning_effort"):
+        _render(_generated(template), messages, None, kwargs)
 
 
 @pytest.mark.parametrize(
     "overrides",
     [
+        {"reasoning": _reasoning(think_block="<think{think_tag}>{reasoning_content}</think>", effort=Effort(levels=["a"], default="a", tag={"a": " a"}))},
+        {
+            "reasoning": _reasoning(effort=Effort(levels=["a"], default="a", text={"a": "A"})),
+            "global_policy": GlobalPolicy(prefix="<s>{effort_text}"),
+        },
         {"reasoning": _reasoning(history=Drop(unless_tools=True))},
         {"reasoning": _reasoning(history=Drop(boundary_roles=("user", "tool")))},
         {"reasoning": _reasoning(require_reasoning=True)},
