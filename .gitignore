@@ -17,3 +17,4 @@ dist
 
 # test fixture data is generated or downloaded (see its README), never tracked
 tests/test_builtin_templates/fixtures/deepseek_v4/*.txt
+tests/test_builtin_templates/fixtures/deepseek_v4_1/*.txt

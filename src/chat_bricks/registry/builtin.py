@@ -12,6 +12,7 @@ from ..policies.k2 import K2ArgumentType, K2ToolPresentation
 from ..policies.k2 import official_template as k2_official_template
 from ..templates import Template
 from . import register_template
+from .deepseek_templates import DEEPSEEK_V4_1_CHAT_TEMPLATE
 from .qwen_templates import (QWEN3_5_CHAT_TEMPLATE, QWEN3_6_CHAT_TEMPLATE,
                              QWEN3_8_CHAT_TEMPLATE)
 
@@ -699,6 +700,82 @@ register_template(
             content_processor=ToolMainContentProcessor(),
             formatter=JsonFormatter(ensure_ascii=False),
         ),
+    )
+)
+
+# DeepSeek-V4.1 (`deepseek-ai/DeepSeek-V4.1-Flash`) — V4 with three changes (see
+# the model's `encoding/README.md`), checked against its official chat template:
+#   - DSML tag names have a space after `｜DSML｜`, and calls are `<｜DSML｜ calls>`.
+#   - Reasoning effort is a budget from 1 to 100 ("low" 50, "medium" 62, "high"
+#     75, the default, "max" 100), written in thinking mode at the start of the
+#     system block, which is then written even without a system message.
+#   - The system block starts with `<｜System｜>`, and a system message may come
+#     later in the conversation; it counts as a user turn.
+# There is no `developer` role. Tool-call arguments given as a JSON string are
+# parsed, as the reference encoder (`encoding/encoding.py`) does; the official
+# chat template would write the string as one `arguments` parameter.
+DEEPSEEK_V4_1_EFFORT = (
+    "Reasoning Effort: {budget} (range 1-100, the higher the value, the more "
+    "thorough the reasoning)\n\n"
+)
+_DEEPSEEK_V4_1_BUDGETS = {
+    "low": 50,
+    "medium": 62,
+    "high": 75,
+    "max": 100,
+    **{budget: budget for budget in range(1, 101)},
+}
+
+register_template(
+    Template(
+        name="deepseek-v4.1",
+        global_policy=GlobalPolicy(prefix="<｜begin▁of▁sentence｜>"),
+        system_template="<｜System｜>{effort_text}{system_message}{tools}",
+        tools_template=_deepseek_tools_template(*_DSML_V4_1),
+        user_template="<｜User｜>{content}",
+        assistant_template="<｜Assistant｜>{think_block}{content}{tool_calls}<｜end▁of▁sentence｜>",
+        generation_prompt="<｜Assistant｜>{think_prefill}",
+        reasoning=ReasoningPolicy(
+            think_block="<think>{reasoning_content}</think>",
+            off="</think>",
+            # As V4, with a later system message also counting as a user turn.
+            history=Drop(
+                leaves="</think>",
+                unless_tools=True,
+                boundary_roles=("user", "tool", "system"),
+            ),
+            effort=Effort(
+                levels=list(_DEEPSEEK_V4_1_BUDGETS),
+                default="high",
+                text={
+                    level: DEEPSEEK_V4_1_EFFORT.format(budget=budget)
+                    for level, budget in _DEEPSEEK_V4_1_BUDGETS.items()
+                },
+                needs_thinking=True,
+            ),
+        ),
+        aliases=Aliases(
+            arguments={
+                "thinking_mode": ("enable_thinking", {"thinking": True, "chat": False}),
+                "drop_thinking": ("preserve_thinking", {True: False, False: True}),
+            }
+        ),
+        tool_call_policy=_deepseek_tool_call_policy(*_DSML_V4_1),
+        tool_result_policy=_deepseek_tool_result_policy(),
+        user_separator="\n\n",
+        extra_roles={"latest_reminder": "<｜latest_reminder｜>{content}"},
+        stop_words=["<｜end▁of▁sentence｜>"],
+        # The effort text and the tools section bring their own blank lines; an
+        # empty system message still writes `<｜System｜>`.
+        system_policy=SystemPolicy(
+            separator="", empty_system_message="block_only", system_message_anywhere=True
+        ),
+        tool_policy=ToolPolicy(
+            placement=ToolPlacement.SYSTEM,
+            content_processor=ToolMainContentProcessor(),
+            formatter=JsonFormatter(ensure_ascii=False),
+        ),
+        chat_template=DEEPSEEK_V4_1_CHAT_TEMPLATE,
     )
 )
 

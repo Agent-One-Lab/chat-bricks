@@ -643,7 +643,8 @@ class Renderer:
 
     def _encode_later_system_message(self, index: int, message) -> str:
         """A system message after the first message: ``system_template`` filled
-        with this message only, if ``system_message_anywhere``; otherwise an error."""
+        with this message and the tools attached to it only, if
+        ``system_message_anywhere``; otherwise an error."""
         if not self.template.system_policy.system_message_anywhere:
             raise ConversationError(
                 f"Template '{self.template.name}' only accepts a system "
@@ -663,6 +664,9 @@ class Renderer:
             if field is not None
         }
         values["system_message"] = self._content_text(message.get("content"))
+        if "tools" in values:
+            # Tools attached to this message itself (never the conversation's).
+            values["tools"] = self._message_tools_block(message) or ""
         return system_template.format(**values)
 
     def _encode_system_message_default(self, tools=None, skills="") -> str:

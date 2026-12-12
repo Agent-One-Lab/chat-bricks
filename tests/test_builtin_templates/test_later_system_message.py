@@ -38,6 +38,7 @@ ACCEPTING = {
     "phi-4": "microsoft/Phi-4",
     "kimi-k2-instruct": "moonshotai/Kimi-K2-Instruct",
     "k2-horizon": None,
+    "deepseek-v4.1": None,
 }
 REJECTING = sorted(set(TEMPLATES) - set(ACCEPTING))
 
@@ -57,14 +58,15 @@ _tokenizers = {}
 def _official(name):
     model_id = ACCEPTING[name]
     if model_id is None:
-        # The official K2 template leaves the begin-of-text token to the tokenizer.
+        # Only the part around the later system message is compared, so the
+        # begin-of-text token (left to the tokenizer by K2's) does not matter.
         template = get_template(name)
         rendered, _ = render_jinja_template(
             conversations=[_messages(name)],
             chat_template=template.chat_template,
             add_generation_prompt=True,
         )
-        return template.global_policy.prefix + rendered[0]
+        return rendered[0]
     if model_id not in _tokenizers:
         try:
             _tokenizers[model_id] = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
@@ -108,3 +110,24 @@ def test_generated_jinja_writes_it_too(name):
 def test_rejected(name):
     with pytest.raises(ConversationError, match="only accepts a system message at the start"):
         Chat(name, _messages(name)).prompt()
+
+
+def test_tools_attached_to_it_are_written_with_it():
+    """Its own tools, as DeepSeek-V4.1 writes them; never the conversation's."""
+    tools = [{"type": "function", "function": {"name": "search", "description": "Search.",
+                                                "parameters": {"type": "object", "properties": {}}}}]
+    messages = [
+        {"role": "user", "content": "Hi"},
+        {"role": "assistant", "content": "Hello"},
+        {"role": "system", "content": "Be brief.", "tools": tools},
+        {"role": "user", "content": "Why?"},
+    ]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        with_own = Chat("deepseek-v4.1", messages).prompt(enable_thinking=False)
+        without = Chat("deepseek-v4.1", [dict(m) for m in messages[:2]] + [
+            {"role": "system", "content": "Be brief."}, messages[3]
+        ], tools=tools).prompt(enable_thinking=False)
+    later = lambda p: p[p.index("<｜System｜>Be brief.") : p.index("<｜User｜>Why?")]
+    assert later(with_own).startswith("<｜System｜>Be brief.\n\n## Tools")
+    assert later(without) == "<｜System｜>Be brief."
