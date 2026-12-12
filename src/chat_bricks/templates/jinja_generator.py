@@ -451,9 +451,17 @@ class JinjaGenerator:
             *render("_system_template", True),
             "{% else %}",
             "{% set _resolved_system_message = _system_message %}",
-            *render("_default_system_template", False),
+            *self._without_system_message(render("_default_system_template", False)),
             "{% endif %}",
         ]
+
+    def _without_system_message(self, lines: List[str]) -> List[str]:
+        """The default system block, written only when tools are passed if the
+        template has ``use_system_without_system_message=False``
+        (``Renderer._encode_system_message_default``)."""
+        if self.template.system_policy.use_system_without_system_message:
+            return lines
+        return ["{% if tools %}", *lines, "{% endif %}"]
 
     def _jinja_system_sections(self, system_template: str, system_message_given: bool) -> List[str]:
         """Jinja for a system block built from sections (``SystemPolicy.separator``):
