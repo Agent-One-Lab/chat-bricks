@@ -109,11 +109,14 @@ class PerArgument:
             Objects and lists are always JSON.
         type_from: ``(tools, tool_name, key, value) -> str`` giving ``{type}``,
             for formats that write each argument's declared type.
+        unparsed_string: Arguments given as a string that is not JSON (e.g.
+            ``""`` or ``"Paris"``) have no keys. ``"reject"`` raises
+            ``ConversationError``. ``"as_argument"`` writes the string as one
+            argument named ``arguments``, as DeepSeek-V4's encoder does.
 
-    Arguments that arrive as a string that is not valid JSON are treated as a
-    single string argument named ``arguments``. Arguments that are neither an
-    object nor a string (a list, a number) cannot be written one per key and
-    raise ``ConversationError``.
+    Arguments given as a JSON object string are parsed first. Arguments that are
+    not an object (a list, a number, or a JSON string of one) cannot be written
+    one per key and raise ``ConversationError``.
     """
 
     argument: str
@@ -122,18 +125,35 @@ class PerArgument:
     json: Json = dataclasses.field(default_factory=Json)
     type_from: Optional[Callable[[Any, str, str, Any], str]] = None
     scalars: str = "json"
+    unparsed_string: str = "reject"
 
     def __post_init__(self):
         if self.strings not in ("verbatim", "json"):
             raise ValueError("PerArgument.strings must be 'verbatim' or 'json'.")
         if self.scalars not in ("json", "python"):
             raise ValueError("PerArgument.scalars must be 'json' or 'python'.")
+        if self.unparsed_string not in ("reject", "as_argument"):
+            raise ValueError("PerArgument.unparsed_string must be 'reject' or 'as_argument'.")
         if "{type}" in self.argument and self.type_from is None:
             raise ValueError("PerArgument uses {type} but no type_from is given.")
 
+    def _unparsed(self, arguments: str, name: str):
+        """Arguments still a string here are not a JSON object: not JSON at all,
+        or JSON of something else (left as is, and refused below)."""
+        try:
+            return json.loads(arguments)
+        except ValueError:
+            pass
+        if self.unparsed_string == "as_argument":
+            return {"arguments": arguments}
+        raise ConversationError(
+            f"Arguments of tool call '{name}' must be an object or a JSON object "
+            f"string to be written one per argument, got {arguments!r}."
+        )
+
     def format(self, arguments, name: str = "", tools=None, raw: str = None) -> str:
         if isinstance(arguments, str):
-            arguments = {"arguments": arguments}
+            arguments = self._unparsed(arguments, name)
         if not isinstance(arguments, dict):
             raise ConversationError(
                 f"Arguments of tool call '{name}' must be an object to be written one "

@@ -647,6 +647,9 @@ register_template(
             arguments=PerArgument(
                 '<｜DSML｜parameter name="{key}" string="{is_string}">{value}</｜DSML｜parameter>',
                 separator="\n",
+                # Arguments that are not JSON become one `arguments` parameter,
+                # as the reference encoder writes them.
+                unparsed_string="as_argument",
             ),
         ),
         # Tool results are a user turn: consecutive results (and user text that
