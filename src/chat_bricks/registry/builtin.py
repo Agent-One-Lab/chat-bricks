@@ -24,6 +24,7 @@ register_template(
         assistant_template="<|im_start|>assistant\n{content}<|im_end|>\n",
         observations_template="<|im_start|>user\n<tool_response>\n{observation}\n</tool_response><|im_end|>\n",
         stop_words=["<|im_end|>"],
+        system_policy=SystemPolicy(system_message_anywhere=True),
     )
 )
 
@@ -40,6 +41,7 @@ register_template(
         image_token="<|image_pad|>",
         video_token="<|video_pad|>",
         stop_words=["<|im_end|>"],
+        system_policy=SystemPolicy(system_message_anywhere=True),
     )
 )
 
@@ -57,7 +59,9 @@ register_template(
         image_token="<|image_pad|>",
         video_token="<|video_pad|>",
         stop_words=["<|im_end|>"],
-        system_policy=SystemPolicy(separator="\n\n", empty_system_message="keep"),
+        system_policy=SystemPolicy(
+            separator="\n\n", empty_system_message="keep", system_message_anywhere=True
+        ),
     )
 )
 
@@ -98,7 +102,9 @@ register_template(
         observations_template="<|im_start|>user{observations}<|im_end|>\n",
         single_observation_template="\n<tool_response>\n{observation}\n</tool_response>",
         stop_words=["<|im_end|>"],
-        system_policy=SystemPolicy(separator="\n\n", empty_system_message="keep"),
+        system_policy=SystemPolicy(
+            separator="\n\n", empty_system_message="keep", system_message_anywhere=True
+        ),
         assistant_policy=AssistantPolicy(
             content_processor=Qwen25AssistantContentProcessor(),
         ),
@@ -164,7 +170,9 @@ register_template(
         observations_template="<|im_start|>user{observations}<|im_end|>\n",
         single_observation_template="\n<tool_response>\n{observation}\n</tool_response>",
         stop_words=["<|im_end|>"],
-        system_policy=SystemPolicy(separator="\n\n", empty_system_message="keep"),
+        system_policy=SystemPolicy(
+            separator="\n\n", empty_system_message="keep", system_message_anywhere=True
+        ),
         chat_template="{%- if tools %}\n    {{- '<|im_start|>system\\n' }}\n    {%- if messages[0].role == 'system' %}\n        {{- messages[0].content + '\\n\\n' }}\n    {%- endif %}\n    {{- \"# Tools\\n\\nYou may call one or more functions to assist with the user query.\\n\\nYou are provided with function signatures within <tools></tools> XML tags:\\n<tools>\" }}\n    {%- for tool in tools %}\n        {{- \"\\n\" }}\n        {{- tool | tojson }}\n    {%- endfor %}\n    {{- \"\\n</tools>\\n\\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\\n<tool_call>\\n{\\\"name\\\": <function-name>, \\\"arguments\\\": <args-json-object>}\\n</tool_call><|im_end|>\\n\" }}\n{%- else %}\n    {%- if messages[0].role == 'system' %}\n        {{- '<|im_start|>system\\n' + messages[0].content + '<|im_end|>\\n' }}\n    {%- endif %}\n{%- endif %}\n{%- set ns = namespace(multi_step_tool=true, last_query_index=messages|length - 1) %}\n{%- for message in messages[::-1] %}\n    {%- set index = (messages|length - 1) - loop.index0 %}\n    {%- if ns.multi_step_tool and message.role == \"user\" and message.content is string and not(message.content.startswith('<tool_response>') and message.content.endswith('</tool_response>')) %}\n        {%- set ns.multi_step_tool = false %}\n        {%- set ns.last_query_index = index %}\n    {%- endif %}\n{%- endfor %}\n{%- for message in messages %}\n    {%- if message.content is string %}\n        {%- set content = message.content %}\n    {%- else %}\n        {%- set content = '' %}\n    {%- endif %}\n    {%- if (message.role == \"user\") or (message.role == \"system\" and not loop.first) %}\n        {{- '<|im_start|>' + message.role + '\\n' + content + '<|im_end|>' + '\\n' }}\n    {%- elif message.role == \"assistant\" %}\n        {%- set reasoning_content = '' %}\n        {%- if message.reasoning_content is string %}\n            {%- set reasoning_content = message.reasoning_content %}\n        {%- else %}\n            {%- if '</think>' in content %}\n                {%- set reasoning_content = content.split('</think>')[0].rstrip('\\n').split('<think>')[-1].lstrip('\\n') %}\n                {%- set content = content.split('</think>')[-1].lstrip('\\n') %}\n            {%- endif %}\n        {%- endif %}\n        {%- if loop.index0 > ns.last_query_index %}\n            {%- if loop.last or (not loop.last and reasoning_content) %}\n                {{- '<|im_start|>' + message.role + '\\n<think>\\n' + reasoning_content.strip('\\n') + '\\n</think>\\n\\n' + content.lstrip('\\n') }}\n            {%- else %}\n                {{- '<|im_start|>' + message.role + '\\n' + content }}\n            {%- endif %}\n        {%- else %}\n            {{- '<|im_start|>' + message.role + '\\n' + content }}\n        {%- endif %}\n        {%- if message.tool_calls %}\n            {%- for tool_call in message.tool_calls %}\n                {%- if (loop.first and content) or (not loop.first) %}\n                    {{- '\\n' }}\n                {%- endif %}\n                {%- if tool_call.function %}\n                    {%- set tool_call = tool_call.function %}\n                {%- endif %}\n                {{- '<tool_call>\\n{\"name\": \"' }}\n                {{- tool_call.name }}\n                {{- '\", \"arguments\": ' }}\n                {%- if tool_call.arguments is string %}\n                    {{- tool_call.arguments }}\n                {%- else %}\n                    {{- tool_call.arguments | tojson }}\n                {%- endif %}\n                {{- '}\\n</tool_call>' }}\n            {%- endfor %}\n        {%- endif %}\n        {{- '<|im_end|>\\n' }}\n    {%- elif message.role == \"tool\" %}\n        {%- if loop.first or (messages[loop.index0 - 1].role != \"tool\") %}\n            {{- '<|im_start|>user' }}\n        {%- endif %}\n        {{- '\\n<tool_response>\\n' }}\n        {{- content }}\n        {{- '\\n</tool_response>' }}\n        {%- if loop.last or (messages[loop.index0 + 1].role != \"tool\") %}\n            {{- '<|im_end|>\\n' }}\n        {%- endif %}\n    {%- endif %}\n{%- endfor %}\n{%- if add_generation_prompt %}\n    {{- '<|im_start|>assistant\\n' }}\n    {%- if enable_thinking is defined and enable_thinking is false %}\n        {{- '<think>\\n\\n</think>\\n\\n' }}\n    {%- endif %}\n{%- endif %}",
     )
 )
@@ -299,7 +307,9 @@ register_template(
         image_token="<|image_pad|>",
         video_token="<|video_pad|>",
         stop_words=["<|im_end|>"],
-        system_policy=SystemPolicy(separator="\n\n", empty_system_message="keep"),
+        system_policy=SystemPolicy(
+            separator="\n\n", empty_system_message="keep", system_message_anywhere=True
+        ),
         assistant_policy=AssistantPolicy(
             content_processor=Qwen25AssistantContentProcessor(),
         ),
@@ -357,6 +367,7 @@ register_template(
         observations_template="""<|start_header_id|>ipython<|end_header_id|>\n\n"{observation}"<|eot_id|>""",
         stop_words=["<|eot_id|>"],
         system_policy=SystemPolicy(
+            system_message_anywhere=True,
             use_system=True,
             content_processor=Llama32DateProcessor(),
         ),
@@ -375,6 +386,7 @@ register_template(
         stop_words=[""],
         global_policy=GlobalPolicy(prefix="[gMASK]<sop>"),
         system_policy=SystemPolicy(
+            system_message_anywhere=True,
             use_system=True,
             use_system_without_system_message=False,
         ),
@@ -416,6 +428,7 @@ register_template(
         stop_words=["<|user|>", "<|observation|>", "<|endoftext|>"],
         global_policy=GlobalPolicy(prefix="[gMASK]<sop>"),
         system_policy=SystemPolicy(
+            system_message_anywhere=True,
             use_system=True,
             use_system_without_system_message=True,
         ),
@@ -429,6 +442,7 @@ register_template(
         user_template="<|im_start|>user<|im_sep|>{content}<|im_end|>",
         assistant_template="<|im_start|>assistant<|im_sep|>{content}<|im_end|>",
         stop_words=["<|im_end|>"],
+        system_policy=SystemPolicy(system_message_anywhere=True),
     )
 )
 
@@ -698,6 +712,7 @@ register_template(
         video_token="<|video_pad|>",
         stop_words=["<|im_end|>"],
         system_policy=SystemPolicy(
+            system_message_anywhere=True,
             use_system=True,
             use_system_without_system_message=True,
         ),
@@ -873,7 +888,7 @@ register_template(
             use_system=True,
             use_system_without_system_message=False,
             system_message_with_tools="\n\n{system_message}",
-            mid_conversation_template="<|ifm|im_start|>system\n{content}<|ifm|im_end|>",
+            system_message_anywhere=True,
         ),
         tool_policy=ToolPolicy(
             placement=ToolPlacement.SYSTEM,

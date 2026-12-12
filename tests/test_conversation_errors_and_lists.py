@@ -24,7 +24,7 @@ BAD_TOOL = [{"type": "function", "function": {"name": "bad", "description": "no 
         ("qwen3", [{"speaker": "user", "text": "hi"}], None),  # no role/content
         ("qwen3", [USER, {"role": "narrator", "content": "x"}], None),  # unknown role
         ("qwen3", [{"role": "user", "content": [{"type": "audio", "audio": "x"}]}], None),  # unknown part
-        ("qwen3", [USER, {"role": "system", "content": "late"}], None),  # system not first
+        ("qwen3.6", [USER, {"role": "system", "content": "late"}], None),  # system not first
         ("k2-horizon", [USER], BAD_TOOL),  # the official template rejects the tool
         ("k2-horizon", [USER, {"role": "assistant", "reasoning_content": "r", "reasoning_effort": "max", "content": "a"}], None),
     ],

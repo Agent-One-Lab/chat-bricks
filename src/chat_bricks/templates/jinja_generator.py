@@ -479,6 +479,37 @@ class JinjaGenerator:
             )
         return [f"{{{{ {policy.prefix!r} }}}}"]
 
+    def _jinja_later_system_message(self) -> List[str]:
+        """Jinja branch for a system message after the first message, as the
+        renderer writes it: ``system_template`` filled with that message only, or
+        an error when the template does not accept one."""
+        if not self.template.system_policy.system_message_anywhere:
+            message = (
+                f"Template '{self.template.name}' only accepts a system message at "
+                f"the start of the conversation."
+            )
+            return [
+                "{% elif m['role'] == 'system' %}",
+                f"{{{{ raise_exception({message!r}) }}}}",
+            ]
+        system_template = self.template.system_template
+        values = {
+            field: ""
+            for _, field, _, _ in string.Formatter().parse(system_template)
+            if field is not None
+        }
+        values["system_message"] = "{system_message}"
+        later = system_template.format(**values)
+        return [
+            "{% elif m['role'] == 'system' %}",
+            "{% if m['content'] is string %}",
+            "{% set _later_system = m['content'] %}",
+            "{% else %}",
+            "{% set _later_system = m['content'][0]['text'] %}",
+            "{% endif %}",
+            f"{{{{ {later!r} | replace('{{system_message}}', _later_system) }}}}",
+        ]
+
     def _jinja_loop_messages(self) -> List[str]:
         """Return Jinja loop that encodes all messages except the first system."""
 
@@ -554,6 +585,7 @@ class JinjaGenerator:
             "{% else %}",
             "{{ _assistant_pref }}{{ ns.txt }}{{ _assistant_suff }}",
             "{% endif %}",
+            *self._jinja_later_system_message(),
             "{% elif m['role'] == 'tool' %}",
             "{% if loop.first or messages[loop.index0 - 1]['role'] != 'tool' %}",
             "{% set _tool_ns.observations = [] %}",

@@ -1,6 +1,8 @@
 import dataclasses
 import json
 import logging
+import string
+import warnings
 from typing import TYPE_CHECKING, Dict, List, Tuple, Union
 
 from ..constants import Role, ToolPlacement
@@ -500,16 +502,7 @@ class Renderer:
                 continue
 
             if current_role == Role.SYSTEM:
-                # A system message after the first message.
-                brick = self.template.system_policy.mid_conversation_template
-                if brick is None:
-                    raise ConversationError(
-                        f"Template '{self.template.name}' only accepts a system "
-                        f"message at the start of the conversation (message {i})."
-                    )
-                elements.append(
-                    brick.format(content=self._content_text(message.get("content")))
-                )
+                elements.append(self._encode_later_system_message(i, message))
                 roles.append(Role.SYSTEM)
                 element_token_ids.append(None)
 
@@ -626,6 +619,30 @@ class Renderer:
             else:
                 raise ValueError(f"Unhandled ToolPlacement: {placement}")
         return insert_tools_idx
+
+    def _encode_later_system_message(self, index: int, message) -> str:
+        """A system message after the first message: ``system_template`` filled
+        with this message only, if ``system_message_anywhere``; otherwise an error."""
+        if not self.template.system_policy.system_message_anywhere:
+            raise ConversationError(
+                f"Template '{self.template.name}' only accepts a system "
+                f"message at the start of the conversation (message {index})."
+            )
+        # The text names no message, so Python's default filter shows it once per template.
+        warnings.warn(
+            f"Template '{self.template.name}': a system message that is not the first "
+            f"message is written as the official template does, but models are rarely "
+            f"trained on this, so its behaviour is undefined.",
+            UserWarning,
+        )
+        system_template = self.template.system_template
+        values = {
+            field: ""
+            for _, field, _, _ in string.Formatter().parse(system_template)
+            if field is not None
+        }
+        values["system_message"] = self._content_text(message.get("content"))
+        return system_template.format(**values)
 
     def _encode_system_message_default(self, tools=None, skills="") -> str:
         logger.debug(

@@ -19,9 +19,12 @@ class SystemPolicy:
     # block with it, e.g. "\n\n{system_message}" for a template that puts tools
     # first and separates the two only when both exist. None: written as is.
     system_message_with_tools: str = None
-    # Brick for a system message that is not the first message, with ``{content}``.
-    # None: a system message is only allowed at the start of the conversation.
-    mid_conversation_template: str = None
+    # Whether a system message may come after the first message, as the official
+    # template allows. It is written with ``system_template``, filled with that
+    # message only: no tools, skills or effort text, no content processor, no
+    # separator. Writing one warns, since models are rarely trained on it.
+    # False: such a message raises ConversationError.
+    system_message_anywhere: bool = False
     # Text between the sections of the system block: the placeholders of
     # ``system_template`` (e.g. ``{effort_text}{tools}{system_message}``), which
     # must stand next to each other. Empty sections are skipped, and the block is
