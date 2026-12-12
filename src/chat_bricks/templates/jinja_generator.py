@@ -11,6 +11,9 @@ logger = logging.getLogger(__name__)
 class JinjaGenerator:
     def __init__(self, template: "Template"):
         self.template = template
+        # GlobalPolicy.trim_content: every message's text without whitespace at
+        # either end, as the renderer writes it
+        self._trim = bool(template.global_policy and template.global_policy.trim_content)
 
     def generate_jinja_template(self) -> str:
         """Return a Hugging-Face style chat-template (Jinja-mini dialect).
@@ -426,6 +429,7 @@ class JinjaGenerator:
             "{% else %}",
             "{% set _resolved_system_message = messages[0]['content'][0]['text'] %}",
             "{% endif %}",
+            *self._trimmed("_resolved_system_message"),
             *render("_system_template", True),
             "{% else %}",
             "{% set _resolved_system_message = _system_message %}",
@@ -507,7 +511,68 @@ class JinjaGenerator:
             "{% else %}",
             "{% set _later_system = m['content'][0]['text'] %}",
             "{% endif %}",
+            *self._trimmed("_later_system"),
             f"{{{{ {later!r} | replace('{{system_message}}', _later_system) }}}}",
+        ]
+
+    def _trimmed(self, var: str) -> List[str]:
+        """Jinja that trims ``var`` when the template trims content."""
+        return [f"{{% set {var} = {var} | trim %}}"] if self._trim else []
+
+    def _content_text(self, text_test: str, media: dict) -> List[str]:
+        """Jinja that sets ``ns.txt`` to a message's content as text: text parts as
+        they are, media parts as their tokens (``media``: part type to token
+        variable).
+
+        When the template trims content, the result is what the renderer's
+        ``_trimmed`` gives: the text before the first media part loses its leading
+        whitespace and the text after the last one its trailing whitespace (all
+        of it, with no media part). ``ns.run`` holds the text since the last media
+        part."""
+        media_branches = [
+            line
+            for kind, token in media.items()
+            for line in (
+                f"{{% elif item['type'] == {kind!r} %}}",
+                *(
+                    [
+                        "{% set ns.txt = ns.txt + (ns.run if ns.media else ns.run.lstrip()) %}",
+                        f"{{% set ns.txt = ns.txt + {token} %}}",
+                        "{% set ns.run = '' %}",
+                        "{% set ns.media = True %}",
+                    ]
+                    if self._trim
+                    else [f"{{% set ns.txt = ns.txt + {token} %}}"]
+                ),
+            )
+        ]
+        if not self._trim:
+            return [
+                "{% set ns = namespace(txt='') %}",
+                "{% if m['content'] is string %}",
+                "{% set ns.txt = m['content'] %}",
+                "{% else %}",
+                "{% for item in m['content'] %}",
+                text_test,
+                "{% set ns.txt = ns.txt + item['text'] %}",
+                *media_branches,
+                "{% endif %}",
+                "{% endfor %}",
+                "{% endif %}",
+            ]
+        return [
+            "{% set ns = namespace(txt='', run='', media=False) %}",
+            "{% if m['content'] is string %}",
+            "{% set ns.txt = m['content'] | trim %}",
+            "{% else %}",
+            "{% for item in m['content'] %}",
+            text_test,
+            "{% set ns.run = ns.run + item['text'] %}",
+            *media_branches,
+            "{% endif %}",
+            "{% endfor %}",
+            "{% set ns.txt = ns.txt + (ns.run.rstrip() if ns.media else ns.run | trim) %}",
+            "{% endif %}",
         ]
 
     def _jinja_loop_messages(self) -> List[str]:
@@ -520,22 +585,10 @@ class JinjaGenerator:
             "{% if not (loop.first and m['role'] == 'system') %}",
             "{% if m['role'] == 'user' %}",
             "{% set _tool_ns.user_count = _tool_ns.user_count + 1 %}",
-            "{% set ns = namespace(txt='') %}",
-            "{% if m['content'] is string %}",
-            "{% set ns.txt = m['content'] %}",
-            "{% else %}",
-            "{% for item in m['content'] %}",
-            "{% if item['type'] == 'text'  %}",
-            "{% set ns.txt = ns.txt + item['text'] %}",
-            "{% elif item['type'] == 'image' %}",
-            "{% set ns.txt = ns.txt + _image_token %}",
-            "{% elif item['type'] == 'image_url' %}",
-            "{% set ns.txt = ns.txt + _image_token %}",
-            "{% elif item['type'] == 'video' %}",
-            "{% set ns.txt = ns.txt + _video_token %}",
-            "{% endif %}",
-            "{% endfor %}",
-            "{% endif %}",
+            *self._content_text(
+                "{% if item['type'] == 'text'  %}",
+                {"image": "_image_token", "image_url": "_image_token", "video": "_video_token"},
+            ),
             "{% if tools and ((_tool_placement == 'FIRST_USER' and _tool_ns.user_count == 1) or (_tool_placement == 'LAST_USER' and loop.index0 == _insert_ns.idx)) and not _tool_ns.inserted %}",
             "{% if _user_template_with_tools is defined %}",
             "{% set formatted_tools = _fmt_tools(tools) %}",
@@ -558,6 +611,7 @@ class JinjaGenerator:
             "{% set ns.txt = '' %}",
             "{% endif %}",
             "{% endif %}",
+            *self._trimmed("ns.txt"),
             "{% if _process_assistant_content is defined %}",
             "{% set ns.txt = _process_assistant_content(ns.txt) %}",
             "{% endif %}",
@@ -590,20 +644,10 @@ class JinjaGenerator:
             "{% if loop.first or messages[loop.index0 - 1]['role'] != 'tool' %}",
             "{% set _tool_ns.observations = [] %}",
             "{% endif %}",
-            "{% set ns = namespace(txt='') %}",
-            "{% if m['content'] is string %}",
-            "{% set ns.txt = m['content'] %}",
-            "{% else %}",
-            "{% for item in m['content'] %}",
-            "{% if item['type'] == 'text' %}",
-            "{% set ns.txt = ns.txt + item['text'] %}",
-            "{% elif item['type'] == 'image' %}",
-            "{% set ns.txt = ns.txt + _image_token %}",
-            "{% elif item['type'] == 'image_url' %}",
-            "{% set ns.txt = ns.txt + _image_token %}",
-            "{% endif %}",
-            "{% endfor %}",
-            "{% endif %}",
+            *self._content_text(
+                "{% if item['type'] == 'text' %}",
+                {"image": "_image_token", "image_url": "_image_token"},
+            ),
             "{% if _single_observation_template is defined %}",
             "{% set observation_formatted = _single_observation_template | replace('{observation}', ns.txt) %}",
             "{% set _tool_ns.observations = _tool_ns.observations + [observation_formatted] %}",
