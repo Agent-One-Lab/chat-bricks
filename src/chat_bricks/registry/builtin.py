@@ -211,7 +211,7 @@ def _qwen3_5_family(
         user_template="<|im_start|>user\n{content}<|im_end|>\n",
         assistant_template="<|im_start|>assistant\n{think_block}{content}{tool_calls}<|im_end|>\n",
         generation_prompt="<|im_start|>assistant\n{think_prefill}",
-        trim_content=True,
+        global_policy=GlobalPolicy(trim_content=True),
         reasoning=ReasoningPolicy(
             think_block="<think>\n{reasoning_content}\n</think>\n\n",
             off="<think>\n\n</think>\n\n",
@@ -682,7 +682,6 @@ register_template(
         ),
         tool_call_policy=_deepseek_tool_call_policy(*_DSML_V4),
         tool_result_policy=_deepseek_tool_result_policy(),
-        user_separator="\n\n",
         # `developer` behaves as a user turn that may carry the tool catalogue;
         # `latest_reminder` is a context note with its own marker.
         extra_roles={
@@ -690,7 +689,7 @@ register_template(
             "latest_reminder": "<｜latest_reminder｜>{content}",
         },
         stop_words=["<｜end▁of▁sentence｜>"],
-        global_policy=GlobalPolicy(prefix="<｜begin▁of▁sentence｜>{effort_text}"),
+        global_policy=GlobalPolicy(prefix="<｜begin▁of▁sentence｜>{effort_text}", user_separator="\n\n"),
         system_policy=SystemPolicy(
             use_system=True,
             use_system_without_system_message=False,
@@ -729,7 +728,7 @@ _DEEPSEEK_V4_1_BUDGETS = {
 register_template(
     Template(
         name="deepseek-v4.1",
-        global_policy=GlobalPolicy(prefix="<｜begin▁of▁sentence｜>"),
+        global_policy=GlobalPolicy(prefix="<｜begin▁of▁sentence｜>", user_separator="\n\n"),
         system_template="<｜System｜>{effort_text}{system_message}{tools}",
         tools_template=_deepseek_tools_template(*_DSML_V4_1),
         user_template="<｜User｜>{content}",
@@ -762,7 +761,6 @@ register_template(
         ),
         tool_call_policy=_deepseek_tool_call_policy(*_DSML_V4_1),
         tool_result_policy=_deepseek_tool_result_policy(),
-        user_separator="\n\n",
         extra_roles={"latest_reminder": "<｜latest_reminder｜>{content}"},
         stop_words=["<｜end▁of▁sentence｜>"],
         # The effort text and the tools section bring their own blank lines; an

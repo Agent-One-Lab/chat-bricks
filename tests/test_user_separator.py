@@ -1,8 +1,8 @@
-"""Template.user_separator: consecutive user messages become one user turn."""
+"""GlobalPolicy.user_separator: consecutive user messages become one user turn."""
 
 import pytest
 
-from chat_bricks import Chat, SystemPolicy, Template, ToolResultPolicy
+from chat_bricks import Chat, GlobalPolicy, SystemPolicy, Template, ToolResultPolicy
 
 
 def toy(**overrides):
@@ -12,7 +12,7 @@ def toy(**overrides):
         user_template="<user>{content}</user>",
         assistant_template="<assistant>{content}</assistant>",
         stop_words=["</assistant>"],
-        user_separator="|",
+        global_policy=GlobalPolicy(user_separator="|"),
         system_policy=SystemPolicy(use_system_without_system_message=False),
     )
     fields.update(overrides)
@@ -36,7 +36,7 @@ def test_content_parts_are_joined_with_a_text_part():
 
 
 def test_without_a_separator_each_user_message_is_a_turn():
-    assert Chat(toy(user_separator=None), [user("a"), user("b")]).prompt() == (
+    assert Chat(toy(global_policy=None), [user("a"), user("b")]).prompt() == (
         "<user>a</user><user>b</user>"
     )
 

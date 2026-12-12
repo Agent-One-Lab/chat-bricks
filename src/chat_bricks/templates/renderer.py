@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Dict, List, Tuple, Union
 
 from ..constants import Role, ToolPlacement
 from ..errors import ConversationError
+from ..policies.global_policy import GlobalPolicy
 from ..policies.arguments import resolve_by
 from ..policies.reasoning_policy import DROPPED, OFF, SHOWN, Drop
 
@@ -132,7 +133,7 @@ class Renderer:
         tool calls or observations, we will have to know previous or later messages to insert them correctly. This is not we want for our
         Template class.
         """
-        if self.template.user_separator is not None:
+        if self._global_policy.user_separator is not None:
             messages = self._merge_consecutive_users(messages)
         result_policy = resolve_by(self.template.tool_result_policy, self.arguments)
         if result_policy is not None:
@@ -166,10 +167,14 @@ class Renderer:
 
         return preprocessed_messages
 
+    @property
+    def _global_policy(self) -> GlobalPolicy:
+        return self.template.global_policy or GlobalPolicy()
+
     def _merge_consecutive_users(self, messages: List[Dict]) -> List[Dict]:
         """Consecutive user messages as one, their content joined with
         ``user_separator``. The first message's other fields are kept."""
-        separator = self.template.user_separator
+        separator = self._global_policy.user_separator
         merged: List[Dict] = []
         for message in messages:
             previous = merged[-1] if merged else None
@@ -347,7 +352,7 @@ class Renderer:
             (m["tools"] for m in messages if m.get("tools")), None
         )
         self._has_tools = bool(self._tools)
-        if self.template.trim_content:
+        if self._global_policy.trim_content:
             messages = [self._trimmed(message) for message in messages]
         work_messages = self._preprocess_messages(messages)
         self._boundary_idx = self._find_history_boundary(work_messages)
@@ -853,7 +858,7 @@ class Renderer:
         """A message's ``(reasoning, recorded effort level, content text)``,
         with the reasoning trimmed when the template trims content."""
         text, level, content = self._raw_message_parts(message)
-        if self.template.trim_content:
+        if self._global_policy.trim_content:
             text = text.strip()
         return text, level, content
 

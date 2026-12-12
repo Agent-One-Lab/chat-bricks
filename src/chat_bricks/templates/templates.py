@@ -205,7 +205,8 @@ class Template:
         user_template: The user template component
         user_template_with_tools: The user template with tool usage component
         assistant_template: The assistant template component
-        global_policy: The global policy, controls the behavior of the template
+        global_policy: Settings for the whole conversation: the prompt prefix, trimming
+            content, and joining consecutive user messages (see ``GlobalPolicy``)
         system_policy: The system message policy, controls the behavior of forming the system message
         tool_policy: The tool policy for the template, controls the behavior of forming tools.
         skill_policy: The skill policy for the template, controls how skill entries are rendered.
@@ -226,12 +227,6 @@ class Template:
             ``require_object_arguments``, ``require_content``) also accepts ``strict``
             (default True); ``strict=False`` switches those checks off.
         aliases: The model's native names for shared arguments and message fields.
-        trim_content: Strip whitespace from both ends of every message's text
-            and of its reasoning, as templates that apply Jinja's ``|trim`` to
-            all content do (Qwen3.5 and later).
-        user_separator: Consecutive user messages become one user turn, their
-            text joined with this (e.g. ``"\\n\\n"`` for DeepSeek-V4). None: each
-            is its own turn.
     """
 
     # The name of this template
@@ -297,10 +292,6 @@ class Template:
     arguments: List["Argument"] = None
     # Native names for shared arguments / message fields
     aliases: "Aliases" = None
-    # Strip whitespace around every message's text and reasoning
-    trim_content: bool = False
-    # Joins consecutive user messages into one turn; None: each is its own turn
-    user_separator: str = None
 
     ## vision part
     vision_start: str = None
@@ -770,7 +761,7 @@ class Template:
             or self.tool_call_policy is not None
             or self.tool_result_policy is not None
             or self.extra_roles
-            or self.user_separator is not None
+            or (self.global_policy is not None and self.global_policy.user_separator is not None)
         ):
             raise NotImplementedError(
                 f"Jinja export is not available yet for template '{self.name}': it "
@@ -841,8 +832,6 @@ class Template:
             extra_roles=deepcopy(self.extra_roles),
             arguments=deepcopy(self.arguments),
             aliases=deepcopy(self.aliases),
-            trim_content=self.trim_content,
-            user_separator=self.user_separator,
             chat_template=self.chat_template,
         )
 
