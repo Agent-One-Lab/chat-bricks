@@ -1,6 +1,7 @@
 """GlobalPolicy.user_separator: consecutive user messages become one user turn."""
 
 import pytest
+from transformers.utils.chat_template_utils import render_jinja_template
 
 from chat_bricks import Chat, GlobalPolicy, SystemPolicy, Template, ToolResultPolicy
 
@@ -67,9 +68,19 @@ def test_users_after_tool_results_join_them():
     assert Chat(template, messages).prompt().endswith("<user><r>t</r>|a|b</user>")
 
 
-def test_no_jinja_export_with_a_user_separator():
-    with pytest.raises(NotImplementedError, match="user separator"):
-        toy().jinja_template()
+@pytest.mark.parametrize(
+    "messages",
+    [
+        [user("a"), user("b"), user("c"), {"role": "assistant", "content": "x"}, user("d")],
+        [user([{"type": "text", "text": "a"}]), user("b")],
+    ],
+)
+def test_jinja_export_joins_users_as_the_renderer_does(messages):
+    template = toy()
+    rendered, _ = render_jinja_template(
+        conversations=[messages], chat_template=template.jinja_template(), add_generation_prompt=True
+    )
+    assert rendered[0] == Chat(template, messages).prompt(add_generation_prompt=True)
 
 
 def test_deepseek_v4_joins_consecutive_users_as_its_encoder_does():

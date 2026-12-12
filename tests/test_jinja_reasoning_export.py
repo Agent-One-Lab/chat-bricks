@@ -205,7 +205,7 @@ def test_thinking_off_is_refused_without_an_off_form():
         _render(_generated(get_template("glm-4.5")), [user("Hi")], None, {"enable_thinking": False})
 
 
-@pytest.mark.parametrize("name", ["deepseek-v4", "deepseek-v4.1", "k2-horizon"])
+@pytest.mark.parametrize("name", ["k2-horizon"])
 def test_options_without_a_translation_are_refused(name):
     with pytest.raises(NotImplementedError, match="cannot translate"):
         _generated(get_template(name))
@@ -370,14 +370,11 @@ def test_bad_effort_levels_are_refused(name, kwargs, messages):
         {"reasoning": _reasoning(think_block="<think{think_tag}>{reasoning_content}</think>", effort=Effort(levels=["a"], default="a", tag={"a": " a"}))},
         {
             "reasoning": _reasoning(effort=Effort(levels=["a"], default="a", text={"a": "A"})),
-            "global_policy": GlobalPolicy(prefix="<s>{effort_text}"),
+            "tools_template": "<tools>{effort_text}{tools}</tools>",
         },
-        {"reasoning": _reasoning(history=Drop(unless_tools=True))},
-        {"reasoning": _reasoning(history=Drop(boundary_roles=("user", "tool")))},
         {"reasoning": _reasoning(require_reasoning=True)},
         {"tool_call_policy": ToolCallPolicy(tool_call="<call {id} {name}>{arguments}</call>")},
         {"tool_call_policy": ToolCallPolicy(tool_call="{name}", arguments=JsonObject(raw_strings=False))},
-        {"tool_call_policy": ToolCallPolicy(tool_call="{name}{arguments}", arguments=PerArgument("{key}", unparsed_string="as_argument"))},
         {"aliases": Aliases(arguments={"mode": ("tool_call_format", {"a": "b"})})},
     ],
 )
