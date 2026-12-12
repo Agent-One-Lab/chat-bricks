@@ -13,6 +13,7 @@ from ..policies.k2 import official_template as k2_official_template
 from ..templates import Template
 from . import register_template
 from .deepseek_templates import DEEPSEEK_V4_1_CHAT_TEMPLATE
+from .glm_templates import GLM_4_5_CHAT_TEMPLATE
 from .qwen_templates import (QWEN3_5_CHAT_TEMPLATE, QWEN3_6_CHAT_TEMPLATE,
                              QWEN3_8_CHAT_TEMPLATE)
 
@@ -394,45 +395,67 @@ register_template(
     )
 )
 
-# GLM-4.5 / GLM-4.6 — full tool-call support, matches the chat_template
-# shipped with `zai-org/GLM-4.5-Air` and `zai-org/GLM-4.5`. Differences vs
-# `glm-4`:
-#   - Tool catalogue gets its own block in the system message (`{tools}` slot)
-#   - Assistant content is preceded by `<think></think>` (empty for non-thinking)
-#   - Each tool call is wrapped in `<tool_call>{body}</tool_call>` markers
-#   - Tool responses live in the `<|observation|>` role (NOT `<|user|>`),
-#     wrapped in `<tool_response>...</tool_response>`
-#   - `stop_words` lists every role marker so generation terminates correctly
+def _glm_reply_text(text: str) -> str:
+    """GLM-4.5 writes a reply's text stripped, after a newline, and nothing for
+    an empty reply."""
+    text = (text or "").strip()
+    return "\n" + text if text else ""
+
+
+# GLM-4.5 (also GLM-4.5-Air and GLM-4.6, which ship the same chat template),
+# checked against its official chat template:
+#   - The tool catalogue is its own `<|system|>` block, before the system message;
+#     without a system message, only that block is written.
+#   - Every reply has a think block: its reasoning after the last user message,
+#     `<think></think>` before it. Reasoning may also come inside the reply text.
+#   - Tool calls are XML: the name, then one `<arg_key>`/`<arg_value>` pair per
+#     argument. Tool results share one `<|observation|>` turn.
+#   - Thinking cannot be turned off: the official thinking-off mode also appends
+#     `/nothink` to every user message, which chat-bricks does not write.
 register_template(
     Template(
         name="glm-4.5",
-        system_template=(
-            "<|system|>\n{system_message}{tools}"
-        ),
+        global_policy=GlobalPolicy(prefix="[gMASK]<sop>"),
+        system_template="{tools}<|system|>\n{system_message}",
+        default_system_template="{tools}",
         tools_template=(
-            "\n\n# Tools\n\n"
+            "<|system|>\n# Tools\n\n"
             "You may call one or more functions to assist with the user query.\n\n"
             "You are provided with function signatures within <tools></tools> XML tags:\n"
             "<tools>\n{tools}\n</tools>\n\n"
-            "For each function call, return a json object with function name and "
-            "arguments within <tool_call></tool_call> XML tags:\n"
-            "<tool_call>\n"
-            '{{"name": <function-name>, "arguments": <args-json-object>}}\n'
-            "</tool_call>"
+            "For each function call, output the function name and arguments within "
+            "the following XML format:\n"
+            "<tool_call>{{function-name}}\n"
+            "<arg_key>{{arg-key-1}}</arg_key>\n<arg_value>{{arg-value-1}}</arg_value>\n"
+            "<arg_key>{{arg-key-2}}</arg_key>\n<arg_value>{{arg-value-2}}</arg_value>\n"
+            "...\n</tool_call>"
         ),
         user_template="<|user|>\n{content}",
-        assistant_template="<|assistant|>\n<think></think>{content}{tool_calls}",
-        generation_prompt="<|assistant|>\n<think></think>\n",
-        single_tool_call_template="\n<tool_call>\n{tool_call}\n</tool_call>",
+        assistant_template="<|assistant|>{think_block}{content}{tool_calls}",
+        generation_prompt="<|assistant|>{think_prefill}",
+        assistant_policy=AssistantPolicy(content_processor=_glm_reply_text),
+        reasoning=ReasoningPolicy(
+            think_block="\n<think>{reasoning_content}</think>",
+            # Thinking on: the prompt ends at `<|assistant|>`.
+            prefill="",
+            history=Drop(leaves="\n<think></think>"),
+            inline_tags=("<think>", "</think>"),
+            strip=" \t\r\n",
+        ),
+        tool_call_policy=ToolCallPolicy(
+            tool_calls="{tool_call}",
+            tool_call="\n<tool_call>{name}\n{arguments}</tool_call>",
+            arguments=PerArgument("<arg_key>{key}</arg_key>\n<arg_value>{value}</arg_value>\n"),
+        ),
         observations_template="<|observation|>{observations}",
         single_observation_template="\n<tool_response>\n{observation}\n</tool_response>",
         stop_words=["<|user|>", "<|observation|>", "<|endoftext|>"],
-        global_policy=GlobalPolicy(prefix="[gMASK]<sop>"),
         system_policy=SystemPolicy(
             system_message_anywhere=True,
             use_system=True,
             use_system_without_system_message=True,
         ),
+        chat_template=GLM_4_5_CHAT_TEMPLATE,
     )
 )
 
