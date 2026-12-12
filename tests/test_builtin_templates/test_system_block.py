@@ -1,5 +1,5 @@
-"""The system block of every Qwen template: no system message, an empty one and a
-non-empty one, each with and without tools.
+"""The system block of the templates built from sections (SystemPolicy.separator):
+no system message, an empty one and a non-empty one, each with and without tools.
 
 Templates with an official chat template are compared with it; the others with
 their own generated Jinja template."""
@@ -37,6 +37,8 @@ OFFICIAL = {
     "qwen3.8": ("Qwen/Qwen3.8-27B", {}),
     # Without the effort sentence, an empty system message is the only section.
     "qwen3.8 medium": ("Qwen/Qwen3.8-27B", {"reasoning_effort": "medium"}),
+    # None: the template's own chat_template.
+    "k2-horizon": (None, {}),
 }
 GENERATED = ["qwen2.5-vl-system-tool", "qwen2.5-think", "toolgen-qwen2.5"]
 
@@ -46,6 +48,24 @@ def _messages(system):
 
 
 _tokenizers = {}
+
+
+def _official(name, messages, tools, kwargs):
+    model_id = OFFICIAL[name][0]
+    if model_id is None:
+        # The official K2 template leaves the begin-of-text token to the tokenizer.
+        template = get_template(name)
+        rendered, _ = render_jinja_template(
+            conversations=[messages],
+            tools=tools,
+            chat_template=template.chat_template,
+            add_generation_prompt=True,
+            **kwargs,
+        )
+        return template.global_policy.prefix + rendered[0]
+    return _tokenizer(model_id).apply_chat_template(
+        messages, tools=tools, tokenize=False, add_generation_prompt=True, **kwargs
+    )
 
 
 def _tokenizer(model_id):
@@ -63,12 +83,9 @@ def _tokenizer(model_id):
 @pytest.mark.parametrize("system", SYSTEMS.values(), ids=SYSTEMS.keys())
 @pytest.mark.parametrize("case", OFFICIAL)
 def test_matches_the_official_template(case, system, tools):
-    model_id, kwargs = OFFICIAL[case]
-    tokenizer = _tokenizer(model_id)
+    kwargs = OFFICIAL[case][1]
     messages = _messages(system)
-    official = tokenizer.apply_chat_template(
-        messages, tools=tools, tokenize=False, add_generation_prompt=True, **kwargs
-    )
+    official = _official(case, messages, tools, kwargs)
     ours = Chat(case.split()[0], messages, tools=tools).prompt(add_generation_prompt=True, **kwargs)
     assert ours == official
 

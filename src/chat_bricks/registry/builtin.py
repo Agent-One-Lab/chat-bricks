@@ -885,10 +885,7 @@ register_template(
             message_effort={"think": "high", "think_fast": "medium", "think_faster": "low"}
         ),
         system_policy=SystemPolicy(
-            use_system=True,
-            use_system_without_system_message=False,
-            system_message_with_tools="\n\n{system_message}",
-            system_message_anywhere=True,
+            separator="\n\n", empty_system_message="block_only", system_message_anywhere=True
         ),
         tool_policy=ToolPolicy(
             placement=ToolPlacement.SYSTEM,
