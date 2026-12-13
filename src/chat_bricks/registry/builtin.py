@@ -956,7 +956,7 @@ register_template(
 # TypeScript-style declaration the tokenizer builds (tools_ts_str), which the
 # generated template reads as the official one does; thinking=False writes an
 # empty think block everywhere, including the generation prompt.
-def _kimi_k25(name, reasoning):
+def _kimi_k25(name, reasoning, reasoning_fields=None):
     return Template(
         name=name,
         system_template="{tools}<|im_system|>system<|im_middle|>{system_message}<|im_end|>",
@@ -972,7 +972,10 @@ def _kimi_k25(name, reasoning):
             use_system_without_system_message=True,
         ),
         reasoning=reasoning,
-        aliases=Aliases(arguments={"thinking": ("enable_thinking", {True: True, False: False})}),
+        aliases=Aliases(
+            arguments={"thinking": ("enable_thinking", {True: True, False: False})},
+            reasoning_fields=reasoning_fields,
+        ),
         arguments=[Argument("tools_ts_str", type=str)],
         tool_policy=ToolPolicy(formatter=TypeScriptFormatter(), text_from="tools_ts_str"),
         tool_call_policy=KIMI_K2_TOOL_CALLS,
@@ -988,6 +991,22 @@ register_template(
             off="<think></think>",
             history=Drop(leaves="<think></think>", through_last_answer=True),
         ),
+    )
+)
+
+# moonshotai/Kimi-K2.6: K2.5 plus preserve_thinking, which keeps every turn's
+# reasoning, even with thinking off (only the generation prompt is then off);
+# reasoning is read before reasoning_content.
+register_template(
+    _kimi_k25(
+        "kimi-k2.6",
+        ReasoningPolicy(
+            think_block="<think>{reasoning_content}</think>",
+            off="<think></think>",
+            history=Drop(leaves="<think></think>", through_last_answer=True),
+            preserve_overrides_off=True,
+        ),
+        reasoning_fields=("reasoning", "reasoning_content"),
     )
 )
 

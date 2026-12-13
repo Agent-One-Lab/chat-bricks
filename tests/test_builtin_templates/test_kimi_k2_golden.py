@@ -37,11 +37,12 @@ MODELS = {
     "k2-instruct-0905": "kimi-k2-instruct-0905",
     "k2-thinking": "kimi-k2-thinking",
     "k2.5": "kimi-k2.5",
+    "k2.6": "kimi-k2.6",
 }
 # Shared arguments a model accepts although its official template ignores them
 SHARED_ONLY = {"k2-thinking": {"preserve_thinking"}, "k2.5": {"preserve_thinking"}}
 # Models whose tokenizer builds tools_ts_str
-TYPESCRIPT_TOOLS = {"k2.5"}
+TYPESCRIPT_TOOLS = {"k2.5", "k2.6"}
 # Cases the builtins refuse, with the error they raise
 REFUSED = {"media": ConversationError, "tools_on_system_message": ConversationError}
 # Cases written differently on purpose

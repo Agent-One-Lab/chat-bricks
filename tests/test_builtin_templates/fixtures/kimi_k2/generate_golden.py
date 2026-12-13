@@ -199,6 +199,19 @@ SCHEMAS = {
 }
 
 
+# Reasoning after the last answer (kept), in one field or both
+def _kept_reasoning(**fields):
+    return [
+        {"role": "user", "content": "Weather?"},
+        dict({"role": "assistant", "content": "", "tool_calls": [call("functions.ping:0", "ping", {})]}, **fields),
+        {"role": "tool", "tool_call_id": "functions.ping:0", "content": "up"},
+    ]
+
+
+KEPT_REASONING_ALIAS = _kept_reasoning(reasoning="alias only")
+KEPT_REASONING_BOTH = _kept_reasoning(reasoning="from reasoning", reasoning_content="from reasoning_content")
+
+
 def cases():
     out = []
 
@@ -226,6 +239,8 @@ def cases():
     add("tools_ts_str_without_tools", BASIC, tools_ts_str=TOOLS_TS)
     add("tools_on_system_message", [dict(SYSTEM, tools=TOOLS)] + BASIC[:1], add_generation_prompt=True)
     add("names", NAMES, tools=TOOLS)
+    add("kept_reasoning_alias", KEPT_REASONING_ALIAS, tools=[PING], add_generation_prompt=True)
+    add("kept_reasoning_both_fields", KEPT_REASONING_BOTH, tools=[PING], add_generation_prompt=True)
     add("unmatched_result_non_ascii", UNMATCHED_RESULT, tools=[TRANSLATE], add_generation_prompt=True)
     for name, tools in SCHEMAS.items():
         add(f"tool_schema_{name}", [{"role": "user", "content": "Hi"}], tools=tools, add_generation_prompt=True)
