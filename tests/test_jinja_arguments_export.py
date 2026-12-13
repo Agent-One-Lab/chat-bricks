@@ -191,6 +191,14 @@ TOYS = {
             history=Drop(leaves="<think></think>", through_last_answer=True),
         )
     ),
+    "preserve overrides off": toy(
+        reasoning=ReasoningPolicy(
+            think_block="<think>{reasoning_content}</think>",
+            off="<think></think>",
+            history=Drop(leaves="<think></think>", through_last_answer=True),
+            preserve_overrides_off=True,
+        )
+    ),
     "keep": toy(reasoning=ReasoningPolicy(think_block="<think>{reasoning_content}</think>", off=None, history=Keep())),
     "require reasoning": toy(
         reasoning=ReasoningPolicy(
@@ -234,6 +242,9 @@ SETTINGS = {
     "not strict": {"strict": False},
     "not strict, json calls": {"strict": False, "call_format": "json"},
     "drop thinking": {"preserve_thinking": False},
+    "thinking off": {"enable_thinking": False},
+    "thinking off, keep thinking": {"enable_thinking": False, "preserve_thinking": True},
+    "keep thinking": {"preserve_thinking": True},
     "tool text": {"tools_text": "namespace functions { ping(): any }"},
     "empty tool text": {"tools_text": ""},
     "tool text not a string": {"tools_text": 3},

@@ -186,6 +186,10 @@ class ReasoningPolicy:
             passed. By default it follows ``history`` (``Keep``: True, ``Drop``:
             False). A ``Drop`` history may default to True for models that keep
             reasoning unless told otherwise (Qwen3.8).
+        preserve_overrides_off: With thinking off and ``preserve_thinking=True``,
+            earlier turns keep their think blocks as with thinking on; only the
+            generation prefill is ``off`` (Kimi K2.6). Needs
+            ``past_thinking_from="argument"`` and an ``off`` form.
     """
 
     think_block: str
@@ -200,8 +204,13 @@ class ReasoningPolicy:
     strip: str = ""
     require_reasoning: bool = False
     default_preserve_thinking: Optional[bool] = None
+    preserve_overrides_off: bool = False
 
     def __post_init__(self):
+        if self.preserve_overrides_off and (self.past_thinking_from != "argument" or self.off is None):
+            raise TemplateArgumentError(
+                "preserve_overrides_off needs past_thinking_from='argument' and an `off` form."
+            )
         if self.default_preserve_thinking is None:
             self.default_preserve_thinking = isinstance(self.history, Keep)
         elif isinstance(self.history, Keep) and not self.default_preserve_thinking:
@@ -348,7 +357,9 @@ class ReasoningPolicy:
             if is_last or self.empty_think_block == "every_turn":
                 return OFF
             return DROPPED
-        if not arguments["enable_thinking"]:
+        if not arguments["enable_thinking"] and not (
+            self.preserve_overrides_off and arguments["preserve_thinking"]
+        ):
             return OFF
         if self.drops_history(arguments, has_tools) and before_boundary:
             return DROPPED

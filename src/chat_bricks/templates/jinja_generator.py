@@ -1545,7 +1545,12 @@ class JinjaGenerator:
             lines.append("{% endif %}")
         else:
             if reasoning.off is not None:
-                lines += ["{% if not _enable_thinking %}", off, f"{{% elif {before} %}}"]
+                # ReasoningPolicy.state; preserve_overrides_off keeps earlier
+                # turns as with thinking on
+                is_off = "not _enable_thinking"
+                if reasoning.preserve_overrides_off:
+                    is_off += " and not _preserve_thinking"
+                lines += [f"{{% if {is_off} %}}", off, f"{{% elif {before} %}}"]
             else:
                 lines.append(f"{{% if {before} %}}")
             lines += [dropped, "{% else %}", shown, "{% endif %}"]
