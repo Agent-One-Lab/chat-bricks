@@ -185,3 +185,7 @@ def test_control_tokens_are_required():
     with pytest.raises(ValueError):
         Segments(())
     assert dataclasses.is_dataclass(Segments)
+
+
+def test_copies_keep_segments():
+    assert toy().copy().segments == Segments(CONTROL)

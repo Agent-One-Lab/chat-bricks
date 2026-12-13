@@ -871,6 +871,7 @@ class Template:
             extra_roles=deepcopy(self.extra_roles),
             arguments=deepcopy(self.arguments),
             aliases=deepcopy(self.aliases),
+            segments=deepcopy(self.segments),
             chat_template=self.chat_template,
         )
 
