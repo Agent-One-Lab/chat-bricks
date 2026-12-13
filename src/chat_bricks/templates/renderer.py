@@ -198,10 +198,17 @@ class Renderer:
         """
         preprocessed = []
         call_ids: List[str] = []
+        # The last assistant turn's calls and the tool messages seen since it
+        # ({tool_name} and {index} of a result)
+        last_calls: List[Dict] = []
+        results_seen = 0
         i = 0
         while i < len(messages):
             message = messages[i]
             role = message["role"]
+            if role == "assistant":
+                last_calls = message.get("tool_calls") or []
+                results_seen = 0
             if role == "assistant" and message.get("tool_calls"):
                 message["tool_calls_str"] = self._render_tool_calls(
                     message["tool_calls"],
@@ -242,6 +249,14 @@ class Renderer:
                     self._data(self._tool_result_text(m.get("content"), policy.content_separator))
                     for m in group
                 ]
+                indices = list(range(results_seen, results_seen + len(group)))
+                results_seen += len(group)
+                names = None
+                if "{tool_name}" in policy.tool_result:
+                    names = [
+                        self._data(self._tool_result_name(m, index, last_calls))
+                        for m, index in zip(group, indices)
+                    ]
                 preprocessed.append(
                     {
                         "role": "tool",
@@ -249,6 +264,8 @@ class Renderer:
                             contents,
                             following_user_text,
                             [self._data(m.get("tool_call_id", "")) for m in group],
+                            names,
+                            indices,
                         ),
                         "rendered": True,
                     }
@@ -258,6 +275,22 @@ class Renderer:
                 preprocessed.append(message)
                 i += 1
         return preprocessed
+
+    @staticmethod
+    def _tool_result_name(message: Dict, position: int, calls: List[Dict]) -> str:
+        """``{tool_name}``: the message's ``tool``, else its ``name``, else the
+        name of the call at the same position in the last assistant turn."""
+        name = message.get("tool", message.get("name"))
+        if name is None and position < len(calls):
+            call = calls[position]
+            name = call.get("function", call).get("name")
+        if name is None:
+            raise ConversationError(
+                f"Tool result {position + 1} after the last assistant message has no tool "
+                f"name: give it a 'tool' or 'name' field, or answer the call at the same "
+                f"position."
+            )
+        return name
 
     def _vision_placeholder(self, item_type: str) -> str:
         """The text a media part becomes. A template without the token refuses the part."""

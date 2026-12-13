@@ -1181,7 +1181,7 @@ class JinjaGenerator:
         """``ToolCallPolicy`` strings substitute only their own placeholders (see
         ``fill``); any other ``{name}`` is written as is."""
         names = set(re.findall(r"(?<!\{)\{(\w+)\}(?!\})", text))
-        used = names & {"name", "arguments", "id", "index", "tool_call", "key", "value", "is_string", "type"}
+        used = names & {"name", "arguments", "id", "index", "tool_call", "key", "value", "is_string", "type", "tool_name"}
         if used - allowed:
             raise self._unsupported(f"the placeholders {sorted(used - allowed)} in {where}")
 

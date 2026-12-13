@@ -355,7 +355,14 @@ class ToolResultPolicy:
     Args:
         tool_result: One result; contains ``{content}``, and may use
             ``{tool_call_id}`` (the message's ``tool_call_id``; empty when it
-            has none).
+            has none), ``{tool_name}`` (the message's ``tool``, else its
+            ``name``, else the name of the call at the same position in the
+            last assistant turn; a result with none of them raises
+            ``ConversationError``) and ``{index}`` (the result's position among
+            the tool messages since the last assistant message, from
+            ``index_start``).
+        index_start: The ``{index}`` of the first result after an assistant
+            message (Kimi K3 counts from 1).
         tool_results: The whole tool turn; contains ``{tool_result}``.
         separator: Text between results merged into one turn.
         merge: Consecutive tool messages share one turn. When False every tool
@@ -381,6 +388,7 @@ class ToolResultPolicy:
     content_separator: str = ""
     order: str = "message"
     require_content: bool = False
+    index_start: int = 0
 
     def __post_init__(self):
         if "{content}" not in self.tool_result:
@@ -405,11 +413,23 @@ class ToolResultPolicy:
         contents: List[str],
         following_user_text: Optional[str] = None,
         call_ids: Optional[List[str]] = None,
+        names: Optional[List[str]] = None,
+        indices: Optional[List[int]] = None,
     ) -> str:
+        """``names`` fill ``{tool_name}`` and ``indices`` (counted from 0)
+        fill ``{index}``."""
         call_ids = call_ids or [""] * len(contents)
+        names = names or [""] * len(contents)
+        indices = indices or [0] * len(contents)
         parts = [
-            fill(self.tool_result, content=content, tool_call_id=call_id)
-            for content, call_id in zip(contents, call_ids)
+            fill(
+                self.tool_result,
+                content=content,
+                tool_call_id=call_id,
+                tool_name=name,
+                index=index + self.index_start,
+            )
+            for content, call_id, name, index in zip(contents, call_ids, names, indices)
         ]
         if following_user_text is not None:
             parts.append(following_user_text)
