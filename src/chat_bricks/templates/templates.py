@@ -694,13 +694,14 @@ class Template:
         labels = []
         action_mask = []
 
+        add_bos = self.global_policy.add_bos if self.global_policy is not None else None
         if tokenizer.bos_token:
-            # BOS follows the tokenizer's ``add_bos_token``, which we expect to match
-            # ``apply_chat_template``: transformers>=5 sets it False when the chat
-            # template renders BOS itself. transformers<5 may leave it unset or True
-            # for such templates (e.g. Llama-3.x, DeepSeek-R1-Distill), which yields a
-            # duplicated BOS here.
-            if getattr(tokenizer, "add_bos_token", True):
+            # BOS follows GlobalPolicy.add_bos, else the tokenizer's ``add_bos_token``,
+            # which we expect to match ``apply_chat_template``: transformers>=5 sets it
+            # False when the chat template renders BOS itself. transformers<5 may leave
+            # it unset or True for such templates (e.g. Llama-3.x, DeepSeek-R1-Distill),
+            # which yields a duplicated BOS here.
+            if add_bos if add_bos is not None else getattr(tokenizer, "add_bos_token", True):
                 input_ids.append(tokenizer.bos_token_id)
                 attention_mask.append(1)
                 labels.append(-100)

@@ -26,9 +26,14 @@ class GlobalPolicy:
             tag attribute (``name_template``'s ``{name}``), e.g.
             ``xml_attribute``. Content, reasoning and template text are never
             escaped. None: written as given.
+        add_bos: Whether ``Template.encode`` starts the ids with the tokenizer's
+            BOS token. None: as the tokenizer's ``add_bos_token`` says (added
+            when the attribute is missing). ``False`` for models whose official
+            encoding has none although the tokenizer defines one (Kimi).
     """
 
     prefix: str = None
     trim_content: bool = False
     user_separator: str = None
     attribute_escape: Optional[Callable[[str], str]] = None
+    add_bos: Optional[bool] = None
