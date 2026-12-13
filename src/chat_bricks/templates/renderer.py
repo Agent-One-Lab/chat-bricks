@@ -543,7 +543,10 @@ class Renderer:
                         else self._message_tools_block(message)
                     )
                     system_message = self._encode_system_message(
-                        message["content"], tools=system_tools, skills=skills_str
+                        message["content"],
+                        tools=system_tools,
+                        skills=skills_str,
+                        name=self._name(message),
                     )
                     elements.append(system_message)
                     roles.append(Role.SYSTEM)
@@ -585,10 +588,12 @@ class Renderer:
             elif current_role == Role.USER:
                 if i == insert_tools_idx:
                     user_message = self._encode_user_message_with_tools(
-                        message["content"], tools=tools_raw
+                        message["content"], tools=tools_raw, name=self._name(message)
                     )
                 else:
-                    user_message = self._encode_user_message(message["content"])
+                    user_message = self._encode_user_message(
+                        message["content"], name=self._name(message)
+                    )
                 elements.append(user_message)
                 roles.append(Role.USER)
                 element_token_ids.append(None)
@@ -618,7 +623,9 @@ class Renderer:
                     )
                     self._splits[len(elements)] = split
                     self._turn_checks.append(
-                        self._check_prefill(i, state, parts, split, token_ids is not None)
+                        self._check_prefill(
+                            i, state, parts, split, token_ids is not None, self._name(message)
+                        )
                     )
                 else:
                     assistant_message = self._encode_assistant_message(
@@ -709,6 +716,8 @@ class Renderer:
             if field is not None
         }
         values["system_message"] = self._data(self._content_text(message.get("content")))
+        if "name" in values:
+            values["name"] = self._name(message)
         if "tools" in values:
             # Tools attached to this message itself (never the conversation's).
             values["tools"] = self._message_tools_block(message) or ""
@@ -739,7 +748,7 @@ class Renderer:
             system_template=self.template.default_system_template,
         )
 
-    def _encode_system_message(self, content, tools=None, skills="") -> str:
+    def _encode_system_message(self, content, tools=None, skills="", name="") -> str:
         # Handle both string content and list content formats
         logger.debug(
             f"[Template] Encoding system message for template: {self.template.name}"
@@ -755,7 +764,11 @@ class Renderer:
             )
 
         return self._format_system_template(
-            self._data(system_message), tools=tools, skills=skills, system_message_given=True
+            self._data(system_message),
+            tools=tools,
+            skills=skills,
+            system_message_given=True,
+            name=name,
         )
 
     def _format_system_template(
@@ -765,6 +778,7 @@ class Renderer:
         skills: str = "",
         system_template: str = None,
         system_message_given: bool = False,
+        name: str = "",
     ) -> str:
         """Apply ``system_template`` (or the given override), passing ``tools=`` /
         ``skills=`` so templates that opt in to the placeholders get them filled.
@@ -778,6 +792,7 @@ class Renderer:
             system_message=system_message,
             tools=tools if tools is not None else "",
             skills=skills,
+            name=name,
             **self._slots(),
         )
         if policy.separator is not None:
@@ -787,7 +802,7 @@ class Renderer:
             values["system_message"] = with_tools.format(system_message=system_message)
         return system_template.format(**values)
 
-    def _encode_user_message_with_tools(self, content, tools: str) -> str:
+    def _encode_user_message_with_tools(self, content, tools: str, name: str = "") -> str:
         # Handle both string content and list content formats
         if isinstance(content, str):
             text = content
@@ -806,13 +821,13 @@ class Renderer:
         text = self._data(text)
         if self.template.user_template_with_tools:
             user_message = self.template.user_template_with_tools.format(
-                content=text, tools=tools
+                content=text, tools=tools, name=name
             )
         else:
-            user_message = self.template.user_template.format(content=text)
+            user_message = self.template.user_template.format(content=text, name=name)
         return user_message
 
-    def _encode_user_message(self, content) -> str:
+    def _encode_user_message(self, content, name: str = "") -> str:
         # Handle both string content and list content formats
         if isinstance(content, str):
             text = content
@@ -827,7 +842,7 @@ class Renderer:
                     text += self._vision_placeholder(item["type"])
                 else:
                     raise ConversationError(f"Invalid message type: {item['type']}")
-        user_message = self.template.user_template.format(content=self._data(text))
+        user_message = self.template.user_template.format(content=self._data(text), name=name)
         return user_message
 
     # ------------------------------------------------------------------
@@ -933,9 +948,21 @@ class Renderer:
             raise ConversationError(effort.message_field_refusal(self.template.name, native_fields))
         return None
 
-    def _assistant_head(self) -> str:
-        """The assistant brick's text before ``{think_block}`` (the role header)."""
-        return self.template.assistant_template.split("{think_block}")[0]
+    def _assistant_head(self, name: str = "") -> str:
+        """The assistant brick's text before ``{think_block}`` (the role header),
+        with ``name`` (from ``_name``) filling ``{name}``."""
+        return self.template.assistant_template.split("{think_block}")[0].replace("{name}", name)
+
+    def _name(self, message: Dict) -> str:
+        """``name_template`` filled with the message's name; "" when the message
+        has none or the template writes no names."""
+        template = self.template.name_template
+        name = message.get("name")
+        if template is None or not name:
+            return ""
+        escape = self._global_policy.attribute_escape
+        name = escape(name) if escape is not None else str(name)
+        return template.replace("{name}", self._data(name))
 
     def _encode_assistant_with_reasoning(
         self,
@@ -976,12 +1003,14 @@ class Renderer:
                 message["tool_calls"], has_content=bool(content)
             )
 
+        name = self._name(message)
         assistant_message = self.template.assistant_template.format(
             think_block=think_block,
             content=self._data(content),
             tool_calls=tool_calls_str if tool_calls_str else "",
+            name=name,
         )
-        head = self._assistant_head()
+        head = self._assistant_head(name)
         trained, suffix = self._split_at_stop_word(assistant_message[len(head + prefill):])
         if spliced:
             # Sampled ids continue the prompt the model was actually given, which
@@ -993,7 +1022,7 @@ class Renderer:
             )
         return assistant_message, (head + prefill, trained, suffix)
 
-    def _check_prefill(self, index, state, parts, split, spliced: bool):
+    def _check_prefill(self, index, state, parts, split, spliced: bool, name: str = ""):
         """Compare a turn's masked prefill with the one the arguments imply.
 
         Only turns written with their own think block (or the ``off`` form) are
@@ -1011,7 +1040,7 @@ class Renderer:
             if self.arguments["enable_thinking"]
             else reasoning.off
         )
-        actual = split[0][len(self._assistant_head()):]
+        actual = split[0][len(self._assistant_head(name)):]
         if expected == actual:
             return None
         return dict(

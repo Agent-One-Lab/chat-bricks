@@ -215,6 +215,11 @@ class Template:
             Filled into ``system_template``'s ``{skills}`` placeholder.
         user_template: The user template component
         user_template_with_tools: The user template with tool usage component
+        name_template: Fills ``{name}`` in the system, user and assistant
+            templates for a message with a non-empty ``name``, e.g.
+            ``' name="{name}"'``; ``{name}`` is empty otherwise. The name is
+            escaped with ``GlobalPolicy.attribute_escape``. None: messages'
+            names are not written.
         assistant_template: The assistant template component
         global_policy: Settings for the whole conversation: the prompt prefix, trimming
             content, and joining consecutive user messages (see ``GlobalPolicy``)
@@ -262,6 +267,8 @@ class Template:
     # The user template
     user_template: str = None
     user_template_with_tools: str = None
+    # Fills {name} in the system / user / assistant templates
+    name_template: str = None
     # The assistant template
     assistant_template: str = None
     # ----- Tool calls (parallel calls in an assistant message) -----
@@ -341,6 +348,7 @@ class Template:
             if isinstance(choice, By):
                 choice.check(declared, self.name)
         self._check_tool_text_argument()
+        self._check_name_template()
         if self.segments is not None:
             if self.image_token or self.video_token:
                 raise TemplateArgumentError(
@@ -803,6 +811,10 @@ class Template:
         """
         if self.chat_template:
             return self.chat_template
+        if self.name_template is not None:
+            raise NotImplementedError(
+                f"Template '{self.name}': the Jinja export does not write name_template yet."
+            )
         if self.segments is not None:
             raise NotImplementedError(
                 f"Template '{self.name}' is tokenized piece by piece (segments): a chat "
@@ -837,6 +849,38 @@ class Template:
         """Set the system message."""
         self.system_message = system_message
 
+    def _check_name_template(self):
+        bricks = dict(
+            system_template=self.system_template,
+            default_system_template=self.default_system_template,
+            user_template=self.user_template,
+            user_template_with_tools=self.user_template_with_tools,
+            assistant_template=self.assistant_template,
+        )
+        using = [field for field, text in bricks.items() if text and "{name}" in text]
+        if self.name_template is None:
+            if using:
+                raise TemplateArgumentError(
+                    f"Template '{self.name}': {', '.join(using)} use {{name}} but no "
+                    f"name_template is set."
+                )
+            return
+        if "{name}" not in self.name_template:
+            raise TemplateArgumentError(
+                f"Template '{self.name}': name_template must contain {{name}}."
+            )
+        if "assistant_template" in using and self.reasoning is None:
+            raise TemplateArgumentError(
+                f"Template '{self.name}': {{name}} in assistant_template needs a reasoning policy."
+            )
+        if self.system_policy.separator is not None and (
+            "system_template" in using or "default_system_template" in using
+        ):
+            raise TemplateArgumentError(
+                f"Template '{self.name}': {{name}} cannot be used in the system template "
+                f"with SystemPolicy.separator."
+            )
+
     def copy(self):
         return self.__class__(
             name=self.name,
@@ -845,6 +889,7 @@ class Template:
             system_message=self.system_message,
             user_template=self.user_template,
             user_template_with_tools=self.user_template_with_tools,
+            name_template=self.name_template,
             assistant_template=self.assistant_template,
             tool_calls_template=self.tool_calls_template,
             single_tool_call_template=self.single_tool_call_template,

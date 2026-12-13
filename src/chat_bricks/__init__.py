@@ -12,7 +12,8 @@ from .policies import (Aliases, Argument, AssistantPolicy, By, Drop, Effort,
                        JsonQwenFormatter, Llama32DateProcessor,
                        Qwen25AssistantContentProcessor, SystemContentProcessor,
                        SystemPolicy, ToolContentProcessor, ToolFormatter,
-                       ToolMainContentProcessor, ToolPolicy, TypeScriptFormatter, Segments)
+                       ToolMainContentProcessor, ToolPolicy, TypeScriptFormatter, Segments,
+                       xml_attribute)
 from .registry import get_template, register_template
 from .templates import HFTemplate, Qwen3Template, Template
 from .utils import (compare_hf_template, display_messages, image_to_data_uri,
@@ -50,6 +51,7 @@ __all__ = [
     "TemplateArgumentError",
     "AssistantPolicy",
     "GlobalPolicy",
+    "xml_attribute",
     "JsonFormatter",
     "Llama32DateProcessor",
     "Qwen25AssistantContentProcessor",

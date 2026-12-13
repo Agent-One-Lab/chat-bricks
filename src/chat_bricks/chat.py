@@ -134,6 +134,9 @@ class Chat:
             for key in ("tool_call_id", "tools"):
                 if key in message:
                     hf_message[key] = message[key]
+            # A message's name, for templates that write it (name_template)
+            if "name" in message and getattr(self.template, "name_template", None) is not None:
+                hf_message["name"] = message["name"]
             # Reasoning must survive normalization: HF chat templates (e.g.
             # Qwen3) read ``reasoning_content`` to render <think> blocks, and
             # dropping it here silently trains empty thinking.

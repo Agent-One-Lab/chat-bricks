@@ -1,4 +1,11 @@
 import dataclasses
+from typing import Callable, Optional
+
+
+def xml_attribute(text: str) -> str:
+    """``text`` escaped for a double-quoted tag attribute: ``&`` and ``"``, as
+    Kimi K3's encoder escapes attribute values."""
+    return str(text).replace("&", "&amp;").replace('"', "&quot;")
 
 
 @dataclasses.dataclass
@@ -15,8 +22,13 @@ class GlobalPolicy:
         user_separator: Consecutive user messages become one user turn, their
             text joined with this (e.g. ``"\\n\\n"`` for DeepSeek-V4). None: each
             is its own turn.
+        attribute_escape: Applied to message data the template writes inside a
+            tag attribute (``name_template``'s ``{name}``), e.g.
+            ``xml_attribute``. Content, reasoning and template text are never
+            escaped. None: written as given.
     """
 
     prefix: str = None
     trim_content: bool = False
     user_separator: str = None
+    attribute_escape: Optional[Callable[[str], str]] = None

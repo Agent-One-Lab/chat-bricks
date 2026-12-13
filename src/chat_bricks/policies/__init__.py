@@ -1,7 +1,7 @@
 from .arguments import (Aliases, Argument, By, TemplateArgumentError,
                         resolve_arguments, resolve_by)
 from .assistant_policy import AssistantPolicy, Qwen25AssistantContentProcessor
-from .global_policy import GlobalPolicy
+from .global_policy import GlobalPolicy, xml_attribute
 from .reasoning_policy import (Drop, Effort, Keep, PrefillMismatchError,
                                ReasoningPolicy)
 from .system_policy import (Llama32DateProcessor, SystemContentProcessor,
@@ -37,6 +37,7 @@ __all__ = [
     "PrefillMismatchError",
     "AssistantPolicy",
     "GlobalPolicy",
+    "xml_attribute",
     "Qwen25AssistantContentProcessor",
     "Llama32DateProcessor",
     "SystemPolicy",
