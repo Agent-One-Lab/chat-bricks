@@ -115,8 +115,9 @@ class JsonObject:
     json: Json = dataclasses.field(default_factory=Json)
     raw_strings: bool = True
 
-    def format(self, arguments, name: str = "", tools=None, raw: str = None, mark=None) -> str:
-        """``mark`` wraps message data (``Template.segments``)."""
+    def format(self, arguments, name: str = "", tools=None, raw: str = None, mark=None, attribute=None) -> str:
+        """``mark`` wraps message data (``Template.segments``). ``attribute`` is
+        not used: the arguments are not written inside an attribute."""
         mark = mark or (lambda text: text)
         if raw is not None and self.raw_strings:
             return mark(raw)
@@ -229,9 +230,11 @@ class PerArgument:
             f"or as such a string."
         )
 
-    def format(self, arguments, name: str = "", tools=None, raw: str = None, mark=None) -> str:
-        """``mark`` wraps message data (``Template.segments``): each key and value."""
+    def format(self, arguments, name: str = "", tools=None, raw: str = None, mark=None, attribute=None) -> str:
+        """``mark`` wraps message data (``Template.segments``): each key and
+        value. ``attribute`` escapes each key."""
         mark = mark or (lambda text: text)
+        escape = attribute or str
         source = raw if isinstance(arguments, dict) else None
         if isinstance(arguments, str) and self.unparsed_string == "block":
             return fill(self.block, value=mark(arguments)) if arguments else ""
@@ -258,7 +261,7 @@ class PerArgument:
                 text = str(value)
             else:
                 text = encoding.dumps(value)
-            values = dict(key=mark(key), value=mark(text), is_string="true" if is_string else "false")
+            values = dict(key=mark(escape(key)), value=mark(text), is_string="true" if is_string else "false")
             if self.type_from is not None:
                 values["type"] = self.type_from(tools, name, key, value)
             pieces.append(fill(self.argument, **values))
@@ -325,10 +328,14 @@ class ToolCallPolicy:
         has_content: bool = False,
         strict: bool = True,
         mark=None,
+        attribute=None,
     ) -> str:
         """``mark`` wraps message data (``Template.segments``): the name, id and
-        arguments of each call."""
+        arguments of each call. ``attribute`` escapes the name and each
+        ``PerArgument`` key (``GlobalPolicy.attribute_escape``)."""
         mark = mark or (lambda text: text)
+        escape = attribute or str
+        extra = {"attribute": attribute} if attribute is not None else {}
         rendered = []
         require_object = self.require_object_arguments and strict
         for index, tool_call in enumerate(tool_calls):
@@ -336,9 +343,9 @@ class ToolCallPolicy:
             rendered.append(
                 fill(
                     self.tool_call,
-                    name=mark(name),
+                    name=mark(escape(name)),
                     arguments=self.arguments.format(
-                        arguments, name=name, tools=tools, raw=raw, mark=mark
+                        arguments, name=name, tools=tools, raw=raw, mark=mark, **extra
                     ),
                     id=mark(call_id or ""),
                     index=index + self.index_start,

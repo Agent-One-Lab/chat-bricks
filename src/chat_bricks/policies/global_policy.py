@@ -23,8 +23,9 @@ class GlobalPolicy:
             text joined with this (e.g. ``"\\n\\n"`` for DeepSeek-V4). None: each
             is its own turn.
         attribute_escape: Applied to message data the template writes inside a
-            tag attribute (``name_template``'s ``{name}``), e.g.
-            ``xml_attribute``. Content, reasoning and template text are never
+            tag attribute (``name_template``'s ``{name}``, a tool call's
+            ``{name}``, a ``PerArgument`` ``{key}`` and a tool result's
+            ``{tool_name}``), e.g. ``xml_attribute``. Content, reasoning and template text are never
             escaped. None: written as given.
         add_bos: Whether ``Template.encode`` starts the ids with the tokenizer's
             BOS token. None: as the tokenizer's ``add_bos_token`` says (added

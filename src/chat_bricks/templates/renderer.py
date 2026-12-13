@@ -56,6 +56,7 @@ class Renderer:
                 has_content=has_content,
                 strict=self._strict(),
                 mark=self._data,
+                attribute=self._global_policy.attribute_escape,
             )
 
         # Legacy fields: tool_calls_template / single_tool_call_template and an
@@ -256,7 +257,7 @@ class Renderer:
                 names = None
                 if "{tool_name}" in policy.tool_result:
                     names = [
-                        self._data(self._tool_result_name(m, index, last_calls))
+                        self._data(self._attribute(self._tool_result_name(m, index, last_calls)))
                         for m, index in zip(group, indices)
                     ]
                 preprocessed.append(
@@ -1018,9 +1019,13 @@ class Renderer:
         name = message.get("name")
         if template is None or not name:
             return ""
+        return template.replace("{name}", self._data(self._attribute(name)))
+
+    def _attribute(self, value) -> str:
+        """Message data written inside a tag attribute
+        (``GlobalPolicy.attribute_escape``)."""
         escape = self._global_policy.attribute_escape
-        name = escape(name) if escape is not None else str(name)
-        return template.replace("{name}", self._data(name))
+        return escape(value) if escape is not None else str(value)
 
     def _encode_assistant_with_reasoning(
         self,
