@@ -116,6 +116,14 @@ class PerArgument:
             (e.g. ``""``, ``"Paris"`` or ``"[1, 2]"``) have no keys. ``"reject"``
             raises ``ConversationError``. ``"as_argument"`` writes the string as
             one argument named ``arguments``, as DeepSeek-V4's encoders do.
+        raw_values: How values are written when the arguments arrive as a JSON
+            object string. ``"reencode"`` encodes them again with ``json``.
+            ``"keep"`` writes each value with its text in the string (``[1,2]``
+            stays ``[1,2]``), as Kimi K3 does: the string must be exactly what
+            ``json.dumps`` writes with compact or default separators, with or
+            without ``ensure_ascii``; any other string (``1e2``, duplicate keys,
+            other spacing) raises ``ConversationError``. Arguments given as an
+            object always use ``json``.
 
     Arguments given as a JSON object string are parsed first, also when encoded
     twice. Arguments that are not an object nor a string (a list, a number)
@@ -129,6 +137,7 @@ class PerArgument:
     type_from: Optional[Callable[[Any, str, str, Any], str]] = None
     scalars: str = "json"
     unparsed_string: str = "reject"
+    raw_values: str = "reencode"
 
     def __post_init__(self):
         if self.strings not in ("verbatim", "json"):
@@ -137,39 +146,64 @@ class PerArgument:
             raise ValueError("PerArgument.scalars must be 'json' or 'python'.")
         if self.unparsed_string not in ("reject", "as_argument"):
             raise ValueError("PerArgument.unparsed_string must be 'reject' or 'as_argument'.")
+        if self.raw_values not in ("reencode", "keep"):
+            raise ValueError("PerArgument.raw_values must be 'reencode' or 'keep'.")
+        if self.raw_values == "keep" and self.scalars == "python":
+            raise ValueError("PerArgument.raw_values='keep' writes JSON text; it needs scalars='json'.")
         if "{type}" in self.argument and self.type_from is None:
             raise ValueError("PerArgument uses {type} but no type_from is given.")
 
     def _unparsed(self, arguments: str, name: str):
         """Arguments still a string here: a JSON object encoded twice, or not a
-        JSON object at all."""
-        value = arguments
+        JSON object at all. Returns the arguments and the JSON object string
+        they were read from (None when there is none)."""
+        value, source = arguments, None
         for _ in range(2):
             if not isinstance(value, str):
                 break
             try:
-                value = json.loads(value)
+                value, source = json.loads(value), value
             except ValueError:
                 break
         if isinstance(value, dict):
-            return value
+            return value, source
         if self.unparsed_string == "as_argument":
-            return {"arguments": arguments}
+            return {"arguments": arguments}, None
         raise ConversationError(
             f"Arguments of tool call '{name}' must be an object or a JSON object "
             f"string to be written one per argument, got {arguments!r}."
         )
 
+    @staticmethod
+    def _raw_encoding(source: str, arguments: Dict, name: str) -> "Json":
+        """The ``json.dumps`` settings that write ``arguments`` back as exactly
+        ``source``; each value's text is then its text in ``source``."""
+        for ensure_ascii in (False, True):
+            for separators in ((", ", ": "), (",", ":")):
+                encoding = Json(ensure_ascii=ensure_ascii, separators=separators)
+                if encoding.dumps(arguments) == source:
+                    return encoding
+        raise ConversationError(
+            f"Arguments of tool call '{name}' are written with each value's text from "
+            f"the string, which must be exactly what json.dumps writes (compact or "
+            f"default separators); got {source!r}. Give the arguments as an object, "
+            f"or as such a string."
+        )
+
     def format(self, arguments, name: str = "", tools=None, raw: str = None, mark=None) -> str:
         """``mark`` wraps message data (``Template.segments``): each key and value."""
         mark = mark or (lambda text: text)
+        source = raw if isinstance(arguments, dict) else None
         if isinstance(arguments, str):
-            arguments = self._unparsed(arguments, name)
+            arguments, source = self._unparsed(arguments, name)
         if not isinstance(arguments, dict):
             raise ConversationError(
                 f"Arguments of tool call '{name}' must be an object to be written one "
                 f"per argument, got {type(arguments).__name__}."
             )
+        encoding = self.json
+        if self.raw_values == "keep" and source is not None:
+            encoding = self._raw_encoding(source, arguments, name)
         pieces = []
         for key, value in arguments.items():
             is_string = isinstance(value, str)
@@ -182,7 +216,7 @@ class PerArgument:
             ):
                 text = str(value)
             else:
-                text = self.json.dumps(value)
+                text = encoding.dumps(value)
             values = dict(key=mark(key), value=mark(text), is_string="true" if is_string else "false")
             if self.type_from is not None:
                 values["type"] = self.type_from(tools, name, key, value)
