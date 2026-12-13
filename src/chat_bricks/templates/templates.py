@@ -323,6 +323,7 @@ class Template:
         for choice in (self.tool_call_policy, self.tool_result_policy, self.tool_policy.formatter):
             if isinstance(choice, By):
                 choice.check(declared, self.name)
+        self._check_tool_text_argument()
         # Argument-driven placeholders need the policy that fills them.
         prompt_bricks = "".join(
             brick or ""
@@ -369,6 +370,18 @@ class Template:
             raise TemplateArgumentError(
                 f"Template '{self.name}' has a reasoning policy, so its "
                 f"generation_prompt must contain {{think_prefill}}."
+            )
+
+    def _check_tool_text_argument(self) -> None:
+        """``ToolPolicy.text_from`` must name a declared string argument."""
+        name = self.tool_policy.text_from
+        if name is None:
+            return
+        declared = {a.name: a for a in self.declared_arguments()}
+        if name not in declared or declared[name].type is not str:
+            raise TemplateArgumentError(
+                f"Template '{self.name}': ToolPolicy.text_from={name!r} must name a declared "
+                f"argument of type str."
             )
 
     def declared_arguments(self) -> List["Argument"]:

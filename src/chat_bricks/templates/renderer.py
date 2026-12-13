@@ -423,7 +423,12 @@ class Renderer:
         """
 
         if tools:
-            tools_raw = self._format_tools_raw(tools)
+            # ToolPolicy.text_from: text the caller passes in place of the list
+            text_from = self.template.tool_policy.text_from
+            if text_from is not None and self.arguments.get(text_from):
+                tools_raw = self.arguments[text_from]
+            else:
+                tools_raw = self._format_tools_raw(tools)
             tools_block = self._wrap_tools_block(tools_raw)
             placement = self.template.tool_policy.placement
             insert_tools_idx = self._find_insert_tools_index(messages, placement)

@@ -214,6 +214,10 @@ TOYS = {
     "results with call ids": toy(
         tool_result_policy=ToolResultPolicy(tool_result="<tool>## Return of {tool_call_id}\n{content}</tool>", merge=False)
     ),
+    "tool text from an argument": toy(
+        arguments=[Argument("tools_text", type=str)],
+        tool_policy=ToolPolicy(text_from="tools_text"),
+    ),
     "results one turn each": toy(
         tool_result_policy=ToolResultPolicy(
             tool_result="<tool>{content}</tool>", merge=False, content_separator="\n", require_content=True
@@ -230,6 +234,10 @@ SETTINGS = {
     "not strict": {"strict": False},
     "not strict, json calls": {"strict": False, "call_format": "json"},
     "drop thinking": {"preserve_thinking": False},
+    "tool text": {"tools_text": "namespace functions { ping(): any }"},
+    "empty tool text": {"tools_text": ""},
+    "tool text not a string": {"tools_text": 3},
+    "tool text null": {"tools_text": None},
 }
 
 

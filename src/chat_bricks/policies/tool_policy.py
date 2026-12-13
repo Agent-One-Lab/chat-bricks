@@ -334,6 +334,11 @@ class ToolPolicy:
     * ``"in_place"``: system messages, and extra roles whose template has
       ``{tools}``, may; their tools are written inside that message, wherever
       it is (DeepSeek-V4).
+
+    ``text_from``: the name of a declared string argument whose value, when the
+    caller passes one, is written instead of the formatted list of the
+    conversation's tools (Kimi's ``tools_ts_str``). Without tools nothing is
+    written, whatever the argument says.
     """
 
     placement: "ToolPlacement" = ToolPlacement.SYSTEM
@@ -343,6 +348,7 @@ class ToolPolicy:
         default_factory=lambda: JsonQwenFormatter()
     )
     message_tools: Optional[str] = None
+    text_from: Optional[str] = None
 
     def __post_init__(self):
         if self.message_tools not in (None, "first", "in_place"):

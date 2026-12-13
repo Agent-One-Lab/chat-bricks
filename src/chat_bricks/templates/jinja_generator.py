@@ -463,7 +463,7 @@ class JinjaGenerator:
         # when a caller still passes ``tools=[...]`` — it just yields an empty block.
         tools_block_setup = [
             "{% if tools and _fmt_tools is defined %}",
-            "{% set _formatted_tools = _fmt_tools(tools) %}",
+            f"{{% set _formatted_tools = {self._conversation_tools()} %}}",
             "{% if _tools_template is not none %}",
             "{% set _tools_block = _tools_template | replace('{tools}', _formatted_tools) %}",
             "{% else %}",
@@ -657,6 +657,14 @@ class JinjaGenerator:
         """Jinja that trims ``var`` when the template trims content."""
         return [f"{{% set {var} = {var} | trim %}}"] if self._trim else []
 
+    def _conversation_tools(self) -> str:
+        """A Jinja expression for the conversation's formatted tool list: the
+        ``ToolPolicy.text_from`` argument when passed, else ``_fmt_tools``."""
+        text_from = self.template.tool_policy.text_from
+        if text_from is None:
+            return "_fmt_tools(tools)"
+        return f"(_arg_{text_from} if _arg_{text_from} else _fmt_tools(tools))"
+
     def _jinja_message_tools_check(self) -> str:
         """Jinja that refuses ``tools`` on a message where ``ToolPolicy.message_tools``
         does not allow them (Renderer._check_message_tools)."""
@@ -824,10 +832,10 @@ class JinjaGenerator:
             ),
             "{% if tools and ((_tool_placement == 'FIRST_USER' and _tool_ns.user_count == 1) or (_tool_placement == 'LAST_USER' and loop.index0 == _insert_ns.idx)) and not _tool_ns.inserted %}",
             "{% if _user_template_with_tools is defined %}",
-            "{% set formatted_tools = _fmt_tools(tools) %}",
+            f"{{% set formatted_tools = {self._conversation_tools()} %}}",
             "{{ _user_template_with_tools | replace('{content}', ns.txt) | replace('{tools}', formatted_tools) }}",
             "{% else %}",
-            "{{ _user_pref }}{{ ns.txt }}{{ _user_suff }}\\n{{ _fmt_tools(tools) }}",
+            f"{{{{ _user_pref }}}}{{{{ ns.txt }}}}{{{{ _user_suff }}}}\\n{{{{ {self._conversation_tools()} }}}}",
             "{% endif %}",
             "{% set _tool_ns.inserted = True %}",
             "{% else %}",
@@ -1238,6 +1246,9 @@ class JinjaGenerator:
             else:
                 message = f" must be of type {argument.type.__name__} for template '{name}'."
                 test = f"{var} is not {({bool: 'boolean', str: 'string', int: 'integer'})[argument.type]}"
+                if argument.default is None:
+                    # Only a value the caller passes is checked (resolve_arguments)
+                    test = f"{argument.name} is defined and {test}"
             lines.append(
                 f"{{% if {test} %}}{{{{ raise_exception({argument.name + '='!r} ~ ({var} | string) ~ "
                 f"{message!r}) }}}}{{% endif %}}"
