@@ -39,6 +39,7 @@ ACCEPTING = {
     "glm-5": "zai-org/GLM-5",
     "phi-4": "microsoft/Phi-4",
     "kimi-k2-instruct": "moonshotai/Kimi-K2-Instruct",
+    "kimi-k2-instruct-0905": "moonshotai/Kimi-K2-Instruct-0905",
     "k2-horizon": None,
     "deepseek-v4.1": None,
 }

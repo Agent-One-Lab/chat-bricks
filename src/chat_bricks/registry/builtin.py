@@ -3,7 +3,6 @@ from ..policies import (Aliases, Argument, AssistantPolicy, By, Drop, Effort,
                         GlobalPolicy, JsonCompactFormatter, JsonFormatter,
                         JsonFormatterNoBreakLine, JsonIndentedFormatter,
                         JsonObject, JsonQwenFormatter, Keep,
-                        KimiK2ToolCallContentProcessor,
                         Llama32DateProcessor, PerArgument,
                         Qwen25AssistantContentProcessor, ReasoningPolicy,
                         SystemPolicy, ToolCallPolicy, ToolMainContentProcessor,
@@ -881,39 +880,47 @@ register_template(
     )
 )
 
-register_template(
-    Template(
-        name="kimi-k2-instruct",
-        # Kimi-K2 puts the tool catalogue BEFORE the system message block,
-        # so the ``{tools}`` slot sits at the very start of ``system_template``.
-        # Only the default system turn is followed by a newline; a supplied system
-        # message is rendered like any other message, without one.
+# Kimi K2.x (moonshotai/Kimi-K2-Instruct, -Instruct-0905). Known differences
+# from the official template: a message's ``name`` field is not written (the
+# role label always is), image parts are refused, and a call without a name is
+# refused (the official template writes only the call id).
+KIMI_K2_SYSTEM = "You are Kimi, an AI assistant created by Moonshot AI."
+KIMI_K2_TOOL_CALLS = ToolCallPolicy(
+    tool_call="<|tool_call_begin|>{id}<|tool_call_argument_begin|>{arguments}<|tool_call_end|>",
+    tool_calls="<|tool_calls_section_begin|>{tool_call}<|tool_calls_section_end|>",
+)
+KIMI_K2_TOOL_RESULTS = ToolResultPolicy(
+    tool_result="<|im_system|>tool<|im_middle|>## Return of {tool_call_id}\n{content}<|im_end|>",
+    merge=False,
+)
+
+
+def _kimi_k2_instruct(name):
+    return Template(
+        name=name,
+        # The tool declaration comes before the system turn. Only the default
+        # system turn is followed by a newline.
         system_template="{tools}<|im_system|>system<|im_middle|>{system_message}<|im_end|>",
         default_system_template="{tools}<|im_system|>system<|im_middle|>{system_message}<|im_end|>\n",
         tools_template="<|im_system|>tool_declare<|im_middle|>{tools}<|im_end|>",
-        system_message="You are Kimi, an AI assistant created by Moonshot AI.",
+        system_message=KIMI_K2_SYSTEM,
         user_template="<|im_user|>user<|im_middle|>{content}<|im_end|>",
         assistant_template="<|im_assistant|>assistant<|im_middle|>{content}{tool_calls}<|im_end|>",
-        tool_calls_template="<|tool_calls_section_begin|>{tool_calls}<|tool_calls_section_end|>",
-        single_tool_call_template="<|tool_call_begin|>{tool_call}<|tool_call_end|>",
-        observations_template="{observations}",
-        single_observation_template="<|im_system|>tool<|im_middle|>## Return of \n{observation}<|im_end|>",
-        vision_start="<|vision_start|>",
-        vision_end="<|vision_end|>",
-        image_token="<|image_pad|>",
-        video_token="<|video_pad|>",
         stop_words=["<|im_end|>"],
         system_policy=SystemPolicy(
             system_message_anywhere=True,
             use_system=True,
             use_system_without_system_message=True,
         ),
-        tool_policy=ToolPolicy(
-            formatter=JsonCompactFormatter(),
-            tool_call_content_processor=KimiK2ToolCallContentProcessor(),
-        ),
+        # The tokenizer sorts the tools' keys (deep_sort_dict) before the template
+        tool_policy=ToolPolicy(formatter=JsonCompactFormatter(sort_keys=True, ensure_ascii=False)),
+        tool_call_policy=KIMI_K2_TOOL_CALLS,
+        tool_result_policy=KIMI_K2_TOOL_RESULTS,
     )
-)
+
+
+register_template(_kimi_k2_instruct("kimi-k2-instruct"))
+register_template(_kimi_k2_instruct("kimi-k2-instruct-0905"))
 
 # Skills-aware Qwen template demonstrating the new section-template pattern.
 # Matches Qwen 3.5's stock chat-template structure verbatim for the tools
