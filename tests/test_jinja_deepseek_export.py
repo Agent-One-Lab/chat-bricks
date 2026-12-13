@@ -379,9 +379,6 @@ def test_toy_generated_jinja_matches_renderer(name, conversation, setting):
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"tool_result_policy": _results(merge=False)},
-        {"tool_result_policy": _results(content_separator="\n")},
-        {"tool_result_policy": _results(require_content=True)},
         {"global_policy": GlobalPolicy(trim_content=True)},
         {"extra_roles": {"note": "<note>{content}{date}</note>"}},
     ],

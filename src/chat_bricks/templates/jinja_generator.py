@@ -4,6 +4,7 @@ import re
 import string
 from typing import TYPE_CHECKING, Dict, List
 
+from ..policies.arguments import By
 from ..policies.reasoning_policy import REASONING_PLACEHOLDER, TAG_PLACEHOLDER, Drop, Keep
 from ..constants import ToolPlacement
 from ..policies.tool_call_policy import JsonObject, PerArgument, ToolCallPolicy, ToolResultPolicy
@@ -31,6 +32,13 @@ class JinjaGenerator:
         self._work = template.tool_result_policy is not None or self._user_separator is not None
         # Tools attached to a message are written with it (system, developer, ...)
         self._message_tools = self._work or bool(template.extra_roles)
+        # Declared arguments other than the reasoning switches (strict,
+        # tool_call_format, ...), read as ``_arg_<name>``
+        reasoning_switches = {"enable_thinking", "preserve_thinking", "reasoning_effort"}
+        self._declared = [
+            argument for argument in template.declared_arguments() if argument.name not in reasoning_switches
+        ]
+        self._strict = any(argument.name == "strict" for argument in self._declared)
 
     def generate_jinja_template(self) -> str:
         """Return a Hugging-Face style chat-template (Jinja-mini dialect).
@@ -53,7 +61,11 @@ class JinjaGenerator:
         # 1.  Constant header (always first)
         parts.extend(self._jinja_header_constants())
 
-        # 1.1 Prepared messages (Renderer._preprocess_messages)
+        # 1.1 Declared arguments (strict, tool_call_format, ...), which the
+        #     message preparation may read
+        parts.extend(self._jinja_declared_arguments())
+
+        # 1.15 Prepared messages (Renderer._preprocess_messages)
         parts.extend(self._jinja_work_messages())
 
         # 1.2 Template arguments (enable_thinking, ...), their checks and the
@@ -281,11 +293,16 @@ class JinjaGenerator:
 
         if self.template._supports_tool_call():
             # Build a Jinja macro that reproduces ToolPolicy.format_tools behaviour
-            formatter_snippet = self.template.tool_policy.formatter.jinja()
-
-            # The snippet usually comes wrapped in "{{ ... }}".  We drop the
-            # outer braces because macro bodies are already an output context.
-            formatter_body = formatter_snippet
+            formatter = self.template.tool_policy.formatter
+            if isinstance(formatter, By):
+                # One branch per choice of the argument (By.resolve)
+                formatter_body = "".join(
+                    f"{{% {'if' if i == 0 else 'elif'} _arg_{formatter.argument} == {value!r} %}}{choice.jinja()}"
+                    for i, (value, choice) in enumerate(formatter.choices.items())
+                ) + "{% endif %}"
+            else:
+                formatter_body = formatter.jinja()
+            header.extend(self._definitions())
 
             processor = self.template.tool_policy.content_processor
             if isinstance(processor, ToolMainContentProcessor):
@@ -321,6 +338,9 @@ class JinjaGenerator:
                     if tools_template
                     else "_fmt_tools(t)"
                 )
+                if tools_template and "{call_instructions}" in tools_template:
+                    # With the instructions the arguments choose
+                    block = "_tools_template | replace('{tools}', _fmt_tools(t))"
                 header.append(f"{{% macro _msg_tools(t) %}}{{% if t %}}{{{{ {block} }}}}{{% endif %}}{{% endmacro %}}")
         if self._work or self.template.extra_roles:
             # A message's content as text (Renderer._content_text)
@@ -833,14 +853,37 @@ class JinjaGenerator:
             )
         else:
             user.append(flush + "{% set _w.items = _w.items + [m] %}")
+        # Renderer._tool_result_text
+        text = "_flat(m.get('content'))"
+        if policy.content_separator:
+            text = (
+                "(_joined_parts(m['content'], " + repr(policy.content_separator) + ") "
+                "if m.get('content') is not none and m.get('content') is not string else " + text + ")"
+            )
+            lines.append(
+                "{% macro _joined_parts(content, separator) %}{% set _j = namespace(parts=[]) %}"
+                "{% for item in content %}{% set _j.parts = _j.parts + [_flat([item])] %}{% endfor %}"
+                "{{ _j.parts | join(separator) }}{% endmacro %}"
+            )
+        checks = []
+        if policy.require_content:
+            message = "Tool message content must not be empty (render with strict=False to write it as empty)."
+            strict = "_arg_strict and " if self._strict else ""
+            checks.append(
+                f"{{% if {strict}(m.get('content') is none or m.get('content') == []) %}}"
+                f"{{{{ raise_exception({message!r}) }}}}{{% endif %}}"
+            )
         lines += [
             f"{{% for m in {source} %}}",
             "{% if m['role'] == 'tool' %}",
+            *checks,
+            # A result starts its own group unless the policy merges consecutive ones
+            *([] if policy.merge else ["{% if _w.open %}" + flush + "{% endif %}"]),
             # Position of the result's call in the last tool-calling turn
             "{% set _q = namespace(k=0) %}",
             "{% for _id in _w.ids %}{% if _id and _id == m.get('tool_call_id', '') %}"
             "{% set _q.k = loop.index0 %}{% endif %}{% endfor %}",
-            "{% set _w.group = _w.group + [{'k': _q.k, 'c': _flat(m.get('content'))}] %}{% set _w.open = True %}",
+            f"{{% set _w.group = _w.group + [{{'k': _q.k, 'c': {text}}}] %}}{{% set _w.open = True %}}",
             *user,
             "{% else %}",
             "{% if _w.open %}" + flush + "{% endif %}",
@@ -917,7 +960,12 @@ class JinjaGenerator:
             if "{think_prefill}" not in prompt:
                 prompt += "{think_prefill}"
             before, after = prompt.split("{think_prefill}", 1)
-            prefill_on = repr(reasoning.prefill_on())
+            prefill_on = self._tagged(
+                reasoning.prefill
+                if reasoning.prefill is not None
+                else reasoning.think_block.split(REASONING_PLACEHOLDER)[0],
+                "_reasoning_effort",
+            )
             prefill = (
                 prefill_on
                 if reasoning.off is None
@@ -957,22 +1005,14 @@ class JinjaGenerator:
         reasoning = template.reasoning
         if reasoning is not None:
             effort = reasoning.effort
-            if TAG_PLACEHOLDER in reasoning.think_block or (effort is not None and effort.tag):
-                raise self._unsupported("effort tags")
             if effort is not None and effort.text and "{effort_text}" in (template.tools_template or ""):
                 raise self._unsupported("effort text outside the system block")
-            if isinstance(reasoning.history, Keep):
-                raise self._unsupported("a Keep reasoning history")
-            if reasoning.require_reasoning:
-                raise self._unsupported("require_reasoning")
             if template.tool_call_policy is None and (
                 template.single_tool_call_template or template.tool_calls_template
             ):
                 raise self._unsupported("a reasoning policy with tool-call bricks")
         aliases = template.aliases
         if aliases is not None:
-            if aliases.message_effort:
-                raise self._unsupported("Aliases.message_effort")
             for native, (shared, _) in aliases.arguments.items():
                 # Only the switches the prelude reads have native names here.
                 if reasoning is None or shared not in ("enable_thinking", "preserve_thinking"):
@@ -980,14 +1020,19 @@ class JinjaGenerator:
         processor = template.assistant_policy.content_processor
         if self._policies and processor is not None and not hasattr(processor, "jinja"):
             raise self._unsupported("an assistant content processor without a jinja() form")
-        policy = template.tool_call_policy
-        if policy is not None:
+        for argument in self._declared:
+            if argument.choices is None and argument.type not in (bool, str, int):
+                raise self._unsupported(f"the argument '{argument.name}' of type {argument.type}")
+        for value in (template.tool_call_policy, template.tool_policy.formatter):
+            if isinstance(value, By) and value.argument not in {a.name for a in self._declared}:
+                raise self._unsupported(f"By('{value.argument}', ...)")
+        if "{call_instructions}" in self._system_templates():
+            raise self._unsupported("call instructions in the system template")
+        for policy in self._choices(template.tool_call_policy):
             if not isinstance(policy, ToolCallPolicy):
-                raise self._unsupported("a tool-call policy chosen by an argument")
-            if policy.require_object_arguments:
-                raise self._unsupported("require_object_arguments")
-            if policy.instructions or "{call_instructions}" in self._system_templates():
-                raise self._unsupported("call instructions")
+                raise self._unsupported(f"the tool-call policy {type(policy).__name__}")
+            if "{tools}" in (policy.instructions or ""):
+                raise self._unsupported("call instructions with a {tools} placeholder")
             self._fields(policy.tool_call, {"name", "arguments"}, "tool_call")
             self._fields(policy.tool_calls, {"tool_call"}, "tool_calls")
             arguments = policy.arguments
@@ -995,11 +1040,11 @@ class JinjaGenerator:
                 if not arguments.raw_strings:
                     raise self._unsupported("JsonObject(raw_strings=False)")
             elif isinstance(arguments, PerArgument):
-                if arguments.type_from is not None:
-                    raise self._unsupported("PerArgument(type_from=...)")
+                if arguments.type_from is not None and not hasattr(arguments.type_from, "jinja"):
+                    raise self._unsupported("PerArgument(type_from=...) without a jinja() form")
                 # unparsed_string: the generated Jinja refuses every string
                 # (it cannot parse JSON), whichever way the renderer writes it.
-                self._fields(arguments.argument, {"key", "value", "is_string"}, "argument")
+                self._fields(arguments.argument, {"key", "value", "is_string", "type"}, "argument")
             else:
                 raise self._unsupported(f"tool-call arguments {type(arguments).__name__}")
 
@@ -1007,8 +1052,6 @@ class JinjaGenerator:
         if result_policy is not None:
             if not isinstance(result_policy, ToolResultPolicy):
                 raise self._unsupported("a tool-result policy chosen by an argument")
-            if not result_policy.merge or result_policy.content_separator or result_policy.require_content:
-                raise self._unsupported("ToolResultPolicy(merge=False, content_separator or require_content)")
             self._fields(result_policy.tool_result, {"content"}, "tool_result")
             self._fields(result_policy.tool_results, {"tool_result"}, "tool_results")
         if self._work:
@@ -1025,6 +1068,58 @@ class JinjaGenerator:
             fields = {f for _, f, _, _ in string.Formatter().parse(brick) if f is not None}
             if fields - {"content", "tools"}:
                 raise self._unsupported(f"the placeholders {sorted(fields)} in the '{role}' role")
+
+    @staticmethod
+    def _choices(value) -> list:
+        """The values a field may take: its ``By`` choices, or the value itself."""
+        if value is None:
+            return []
+        return list(value.choices.values()) if isinstance(value, By) else [value]
+
+    def _by(self, value, lines_for) -> List[str]:
+        """Lines for a field that may be a ``By``: one branch per choice of the
+        argument (``By.resolve``), else the value's own lines."""
+        if not isinstance(value, By):
+            return lines_for(value)
+        lines = []
+        for i, (choice, policy) in enumerate(value.choices.items()):
+            lines.append(f"{{% {'if' if i == 0 else 'elif'} _arg_{value.argument} == {choice!r} %}}")
+            lines += lines_for(policy)
+        return lines + ["{% endif %}"]
+
+    def _definitions(self) -> List[str]:
+        """Macro definitions the tool formatter or argument types need, once."""
+        objects = self._choices(self.template.tool_policy.formatter)
+        for policy in self._choices(self.template.tool_call_policy):
+            arguments = getattr(policy, "arguments", None)
+            if isinstance(arguments, PerArgument) and arguments.type_from is not None:
+                objects.append(arguments.type_from)
+        seen, lines = set(), []
+        for obj in objects:
+            definitions = obj.jinja_definitions() if hasattr(obj, "jinja_definitions") else ""
+            if definitions and definitions not in seen:
+                seen.add(definitions)
+                lines.append(definitions)
+        return lines
+
+    def _message_levels(self) -> bool:
+        """Whether a turn's think block depends on the level it records: an
+        effort tag, or native fields that record a level."""
+        reasoning = self.template.reasoning
+        if reasoning is None or reasoning.effort is None:
+            return False
+        aliases = self.template.aliases
+        return TAG_PLACEHOLDER in reasoning.think_block or bool(aliases is not None and aliases.message_effort)
+
+    def _tagged(self, text: str, level: str) -> str:
+        """A Jinja expression for ``text`` with ``{think_tag}`` filled with the
+        tag of the effort level ``level`` (``ReasoningPolicy._tag``)."""
+        effort = self.template.reasoning.effort
+        if TAG_PLACEHOLDER not in text:
+            return repr(text)
+        tags = dict(effort.tag) if effort is not None and effort.tag else {}
+        tag = f"{tags!r}[{level}]" if tags else "''"
+        return f" ~ {tag} ~ ".join(repr(piece) for piece in text.split(TAG_PLACEHOLDER))
 
     def _fields(self, text: str, allowed: set, where: str):
         """``ToolCallPolicy`` strings substitute only their own placeholders (see
@@ -1078,17 +1173,62 @@ class JinjaGenerator:
     def _literal(value) -> str:
         return repr(value)
 
+    def _jinja_declared_arguments(self) -> List[str]:
+        """Jinja that reads the declared arguments other than the reasoning
+        switches (``strict``, ``tool_call_format``, ...) as ``_arg_<name>``, with
+        their defaults, and refuses values ``Argument.validate`` refuses."""
+        lines: List[str] = []
+        name = self.template.name
+        for argument in self._declared:
+            # Argument.validate
+            var = "_arg_" + argument.name
+            lines.append(f"{{% set {var} = {argument.default!r} %}}")
+            lines.append(f"{{% if {argument.name} is defined %}}{{% set {var} = {argument.name} %}}{{% endif %}}")
+            if argument.choices is not None:
+                message = f" is not supported for template '{name}'. Allowed values: {argument.choices!r}."
+                test = f"{var} not in {argument.choices!r}"
+            else:
+                message = f" must be of type {argument.type.__name__} for template '{name}'."
+                test = f"{var} is not {({bool: 'boolean', str: 'string', int: 'integer'})[argument.type]}"
+            lines.append(
+                f"{{% if {test} %}}{{{{ raise_exception({argument.name + '='!r} ~ ({var} | string) ~ "
+                f"{message!r}) }}}}{{% endif %}}"
+            )
+        return lines
+
     def _jinja_arguments(self) -> List[str]:
         """Jinja that reads ``enable_thinking`` and ``preserve_thinking`` (and their
         native names), checks them as the renderer does, and computes the last
         user message and whether earlier reasoning is dropped."""
         lines: List[str] = []
+        name = self.template.name
+        tools_template = self.template.tools_template or ""
+        if "{call_instructions}" in tools_template:
+            # ToolCallPolicy.instructions of the chosen policy (Renderer._slots)
+            lines += self._by(
+                self.template.tool_call_policy,
+                lambda policy: [f"{{% set _call_instructions = {policy.instructions!r} %}}"],
+            )
+            lines.append(
+                "{% if _tools_template is not none %}"
+                "{% set _tools_template = _tools_template | replace('{call_instructions}', _call_instructions) %}"
+                "{% endif %}"
+            )
+        if any(
+            isinstance(getattr(policy, "arguments", None), PerArgument) and policy.arguments.type_from is not None
+            for policy in self._choices(self.template.tool_call_policy)
+        ):
+            # The tools a call's arguments are typed from (Renderer.render)
+            lines.append(
+                "{% set _all = namespace(tools=tools if tools is defined and tools else none) %}"
+                "{% for _m in messages %}{% if _all.tools is none and _m.get('tools') %}"
+                "{% set _all.tools = _m['tools'] %}{% endif %}{% endfor %}"
+            )
         if "{effort_text}" in self._system_templates() or self.template.reasoning is not None:
             lines.append("{% set _effort_text = '' %}")
         reasoning = self.template.reasoning
         if reasoning is None:
             return lines
-        name = self.template.name
         natives: Dict[str, list] = {}
         if self.template.aliases is not None:
             for native, (shared, mapping) in self.template.aliases.arguments.items():
@@ -1158,6 +1298,14 @@ class JinjaGenerator:
             lines.append(
                 f"{{% if not _enable_thinking %}}{{{{ raise_exception({message!r}) }}}}{{% endif %}}"
             )
+        if isinstance(reasoning.history, Keep):
+            message = (
+                f"Template '{name}' always keeps earlier reasoning "
+                f"(preserve_thinking=False is not supported)."
+            )
+            lines.append(
+                f"{{% if not _preserve_thinking %}}{{{{ raise_exception({message!r}) }}}}{{% endif %}}"
+            )
         # Renderer._find_history_boundary: the last message of a boundary role;
         # assistant turns before it are earlier turns.
         history = reasoning.history
@@ -1173,6 +1321,9 @@ class JinjaGenerator:
         drop = "not _preserve_thinking"
         if reasoning.past_thinking_from == "argument":
             drop = f"_enable_thinking and {drop}"
+        if not isinstance(history, Drop):
+            # Keep: every turn's reasoning is written
+            drop = "false"
         if isinstance(history, Drop) and history.unless_tools:
             # Tools passed, or attached to any message (Renderer.render)
             lines.append(
@@ -1214,7 +1365,9 @@ class JinjaGenerator:
         lines = [
             "{% elif m['role'] == 'assistant' %}",
             *text,
-            "{% set _a = namespace(txt=ns.txt, reasoning='', think='', calls='') %}",
+            "{% set _a = namespace(txt=ns.txt, reasoning='', think='', calls=''"
+            + (", level=none" if self._message_levels() else "")
+            + ") %}",
         ]
         if reasoning is not None:
             lines += self._jinja_think_block(reasoning)
@@ -1223,7 +1376,7 @@ class JinjaGenerator:
             "{% set _a.txt = _process_assistant_content(_a.txt) %}{% endif %}"
         )
         if self.template.tool_call_policy is not None:
-            lines += self._jinja_tool_calls(self.template.tool_call_policy)
+            lines += self._by(self.template.tool_call_policy, self._jinja_tool_calls)
         assistant = self._format_expr(
             self.template.assistant_template,
             {"think_block": "_a.think", "content": "_a.txt", "tool_calls": "_a.calls"},
@@ -1239,7 +1392,10 @@ class JinjaGenerator:
         rstrip = f".rstrip({strip!r})" if strip else ""
         lines = []
         effort = reasoning.effort
-        if effort is not None:
+        aliases = self.template.aliases
+        message_effort = dict(aliases.message_effort) if aliases is not None else {}
+        levels = self._message_levels()
+        if effort is not None and not levels:
             # ReasoningPolicy.message_level: a level the message records must be allowed.
             message = f", which is not one of the levels {effort.levels!r}."
             lines.append(
@@ -1248,10 +1404,19 @@ class JinjaGenerator:
                 "{{ raise_exception('Message records reasoning_effort=' ~ (m['reasoning_effort'] | string) ~ "
                 f"{message!r}) }}}}{{% endif %}}"
             )
+        if levels:
+            # The level the message records: its reasoning_effort, or the level
+            # of the native field its reasoning comes from (Renderer._raw_message_parts)
+            lines.append("{% set _a.level = m['reasoning_effort'] if m['reasoning_effort'] is defined else none %}")
         lines += [
             "{% if m['reasoning_content'] is string %}{% set _a.reasoning = m['reasoning_content'] %}",
             "{% elif m['reasoning'] is string %}{% set _a.reasoning = m['reasoning'] %}",
         ]
+        for field, level in message_effort.items():
+            lines.append(
+                f"{{% elif m[{field!r}] is string %}}{{% set _a.reasoning = m[{field!r}] %}}"
+                + (f"{{% set _a.level = {level!r} %}}" if levels else "")
+            )
         if reasoning.inline_tags is not None:
             open_tag, close_tag = reasoning.inline_tags
             lines += [
@@ -1259,12 +1424,30 @@ class JinjaGenerator:
                 f"{{% set _a.reasoning = _a.txt.split({close_tag!r})[0]{rstrip}.split({open_tag!r})[-1]{lstrip} %}}",
                 f"{{% set _a.txt = _a.txt.split({close_tag!r})[-1]{lstrip} %}}",
             ]
+        if reasoning.require_reasoning:
+            fields = ["reasoning_content", "reasoning"] + list(message_effort)
+            message = (
+                f"Assistant message has no reasoning: provide one of {fields} as a string "
+                f"(an empty string is allowed), or render with strict=False."
+            )
+            strict = "_arg_strict" if self._strict else "true"
+            lines.append(f"{{% elif {strict} %}}{{{{ raise_exception({message!r}) }}}}")
         lines.append("{% endif %}")
+        if levels:
+            # ReasoningPolicy.message_level
+            message = f", which is not one of the levels {effort.levels!r}."
+            lines.append(
+                f"{{% if _a.level is none %}}{{% set _a.level = {effort.message_default!r} %}}{{% endif %}}"
+                f"{{% if _a.level not in {effort.levels!r} %}}"
+                "{{ raise_exception('Message records reasoning_effort=' ~ (_a.level | string) ~ "
+                f"{message!r}) }}}}{{% endif %}}"
+            )
         if self._trim:
             lines.append("{% set _a.reasoning = _a.reasoning | trim %}")
         head, tail = reasoning.think_block.split(REASONING_PLACEHOLDER)
+        head, tail = self._tagged(head, "_a.level"), self._tagged(tail, "_a.level")
         shown = (
-            f"{{% set _a.think = {head!r} ~ _a.reasoning{f'.strip({strip!r})' if strip else ''} ~ {tail!r} %}}"
+            f"{{% set _a.think = {head} ~ _a.reasoning{f'.strip({strip!r})' if strip else ''} ~ {tail} %}}"
             + (f"{{% set _a.txt = _a.txt{lstrip} %}}" if strip else "")
         )
         dropped = f"{{% set _a.think = {reasoning.leaves()!r} %}}"
@@ -1303,8 +1486,24 @@ class JinjaGenerator:
             "{% for _tc in m['tool_calls'] %}",
             "{% set _f = _tc['function'] if 'function' in _tc else _tc %}",
             "{% set _args = _f['arguments'] if 'arguments' in _f else {} %}",
-            "{% if _args is none %}{% set _args = {} %}{% endif %}",
         ]
+        if policy.require_object_arguments:
+            # ToolCallPolicy._normalize(require_object): a string is refused and
+            # null stays null, unless strict=False
+            message = "' must be an object, not a JSON string. Parse them first, or render with strict=False."
+            refuse = (
+                "{% if _args is string %}{{ raise_exception(\"Arguments of tool call '\" ~ _f['name'] ~ "
+                f"{message!r}) }}}}{{% endif %}}"
+            )
+            if self._strict:
+                lines += [
+                    f"{{% if _arg_strict %}}{refuse}",
+                    "{% elif _args is none %}{% set _args = {} %}{% endif %}",
+                ]
+            else:
+                lines.append(refuse)
+        else:
+            lines.append("{% if _args is none %}{% set _args = {} %}{% endif %}")
         if isinstance(arguments, JsonObject):
             lines.append(
                 "{% if _args is string %}{% set _args_text = _args %}"
@@ -1327,9 +1526,11 @@ class JinjaGenerator:
                 )
             else:
                 other_value = f"_v | tojson({json_options})"
-            argument = self._fill_expr(
-                arguments.argument, {"key": "_k", "value": "_val", "is_string": "_is"}
-            )
+            values = {"key": "_k", "value": "_val", "is_string": "_is"}
+            if arguments.type_from is not None:
+                # PerArgument.type_from(tools, name, key, value)
+                values["type"] = arguments.type_from.jinja("_all.tools", "_f['name']", "_k", "_v")
+            argument = self._fill_expr(arguments.argument, values)
             lines += [
                 "{% if _args is string %}{{ raise_exception(\"Arguments of tool call '\" ~ _f['name'] ~ "
                 f"{not_parsed!r}) }}}}{{% endif %}}",

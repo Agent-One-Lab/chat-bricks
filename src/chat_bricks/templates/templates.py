@@ -755,12 +755,6 @@ class Template:
         """
         if self.chat_template:
             return self.chat_template
-        if self.arguments:
-            raise NotImplementedError(
-                f"Jinja export is not available yet for template '{self.name}': it "
-                f"uses template arguments, which the Jinja generator cannot translate. "
-                f"Set `chat_template` to supply one."
-            )
         return JinjaGenerator(self).generate_jinja_template()
 
     def render_with_mask(

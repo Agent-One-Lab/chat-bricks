@@ -367,12 +367,10 @@ def test_bad_effort_levels_are_refused(name, kwargs, messages):
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"reasoning": _reasoning(think_block="<think{think_tag}>{reasoning_content}</think>", effort=Effort(levels=["a"], default="a", tag={"a": " a"}))},
         {
             "reasoning": _reasoning(effort=Effort(levels=["a"], default="a", text={"a": "A"})),
             "tools_template": "<tools>{effort_text}{tools}</tools>",
         },
-        {"reasoning": _reasoning(require_reasoning=True)},
         {"tool_call_policy": ToolCallPolicy(tool_call="<call {id} {name}>{arguments}</call>")},
         {"tool_call_policy": ToolCallPolicy(tool_call="{name}", arguments=JsonObject(raw_strings=False))},
         {"aliases": Aliases(arguments={"mode": ("tool_call_format", {"a": "b"})})},
