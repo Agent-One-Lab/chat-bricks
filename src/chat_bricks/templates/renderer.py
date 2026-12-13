@@ -106,18 +106,10 @@ class Renderer:
                 if item["type"] == "text":
                     text += item["text"]
                 elif item["type"] == "image":
-                    text += (
-                        self.template.vision_start
-                        + self.template.image_token
-                        + self.template.vision_end
-                    )
+                    text += self._vision_placeholder(item["type"])
                 # This is for openai format, since chat completion API only supports image_url
                 elif item["type"] == "image_url":
-                    text += (
-                        self.template.vision_start
-                        + self.template.image_token
-                        + self.template.vision_end
-                    )
+                    text += self._vision_placeholder(item["type"])
                 else:
                     raise ConversationError(f"Invalid message type: {item['type']}")
         else:
@@ -258,8 +250,15 @@ class Renderer:
         return preprocessed
 
     def _vision_placeholder(self, item_type: str) -> str:
-        token = self.template.video_token if item_type == "video" else self.template.image_token
-        return (self.template.vision_start or "") + (token or "") + (self.template.vision_end or "")
+        """The text a media part becomes. A template without the token refuses the part."""
+        kind = "video" if item_type == "video" else "image"
+        token = self.template.video_token if kind == "video" else self.template.image_token
+        if token is None:
+            raise ConversationError(
+                f"Template '{self.template.name}' has no {kind} token, so it cannot render "
+                f"'{item_type}' parts."
+            )
+        return (self.template.vision_start or "") + token + (self.template.vision_end or "")
 
     def _content_text(self, content) -> str:
         """Flatten message content (string, None, or typed parts) to text."""
@@ -757,17 +756,9 @@ class Renderer:
                 if item["type"] == "text":
                     text += item["text"]
                 elif item["type"] in ["image", "image_url"]:
-                    text += (
-                        self.template.vision_start
-                        + self.template.image_token
-                        + self.template.vision_end
-                    )
+                    text += self._vision_placeholder(item["type"])
                 elif item["type"] == "video":
-                    text += (
-                        self.template.vision_start
-                        + self.template.video_token
-                        + self.template.vision_end
-                    )
+                    text += self._vision_placeholder(item["type"])
                 else:
                     raise ConversationError(f"Invalid message type: {item['type']}")
 
@@ -789,17 +780,9 @@ class Renderer:
                 if item["type"] == "text":
                     text += item["text"]
                 elif item["type"] in ["image", "image_url"]:
-                    text += (
-                        self.template.vision_start
-                        + self.template.image_token
-                        + self.template.vision_end
-                    )
+                    text += self._vision_placeholder(item["type"])
                 elif item["type"] == "video":
-                    text += (
-                        self.template.vision_start
-                        + self.template.video_token
-                        + self.template.vision_end
-                    )
+                    text += self._vision_placeholder(item["type"])
                 else:
                     raise ConversationError(f"Invalid message type: {item['type']}")
         user_message = self.template.user_template.format(content=text)

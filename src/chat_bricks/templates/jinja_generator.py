@@ -61,6 +61,12 @@ class JinjaGenerator:
         # 1.  Constant header (always first)
         parts.extend(self._jinja_header_constants())
 
+        # 1.05 Chat._detect_labels: the first message must have a role and a content
+        parts.append(
+            "{% if messages and not ('role' in messages[0] and 'content' in messages[0]) %}"
+            "{{ raise_exception('Cannot find role label and content label in the data.') }}{% endif %}"
+        )
+
         # 1.1 Declared arguments (strict, tool_call_format, ...), which the
         #     message preparation may read
         parts.extend(self._jinja_declared_arguments())
@@ -344,14 +350,14 @@ class JinjaGenerator:
                 header.append(f"{{% macro _msg_tools(t) %}}{{% if t %}}{{{{ {block} }}}}{{% endif %}}{{% endmacro %}}")
         if self._work or self.template.extra_roles:
             # A message's content as text (Renderer._content_text)
-            image = img_tok
-            video = vid_tok
+            image = self._no_media_token("image") if self._media_token_missing("image") else f"{{{{ {img_tok!r} }}}}"
+            video = self._no_media_token("video") if self._media_token_missing("video") else f"{{{{ {vid_tok!r} }}}}"
             header.append(
                 "{% macro _flat(content) %}{% if content is string %}{{ content }}"
                 "{% elif content is not none %}{% for item in content %}"
                 "{% if item['type'] == 'text' %}{{ item['text'] }}"
-                f"{{% elif item['type'] in ['image', 'image_url'] %}}{{{{ {image!r} }}}}"
-                f"{{% elif item['type'] == 'video' %}}{{{{ {video!r} }}}}"
+                f"{{% elif item['type'] in ['image', 'image_url'] %}}{image}"
+                f"{{% elif item['type'] == 'video' %}}{video}"
                 "{% else %}{{ raise_exception('Invalid message type: ' ~ item['type']) }}"
                 "{% endif %}{% endfor %}{% endif %}{% endmacro %}"
             )
@@ -647,6 +653,21 @@ class JinjaGenerator:
         """Jinja that trims ``var`` when the template trims content."""
         return [f"{{% set {var} = {var} | trim %}}"] if self._trim else []
 
+    def _media_token_missing(self, item_type: str) -> bool:
+        """Whether the template has no token for a media part of this type."""
+        if item_type == "video":
+            return self.template.video_token is None
+        return self.template.image_token is None
+
+    def _no_media_token(self, kind: str) -> str:
+        """Jinja that refuses the media part ``item``, which the template has no
+        ``kind`` ('image' or 'video') token for (Renderer._vision_placeholder)."""
+        name = self.template.name.replace("'", "\\'")
+        return (
+            f"{{{{ raise_exception('Template \\'{name}\\' has no {kind} token, so it cannot "
+            "render \\'' ~ item['type'] ~ '\\' parts.') }}"
+        )
+
     def _content_text(self, text_test: str, media: dict) -> List[str]:
         """Jinja that sets ``ns.txt`` to a message's content as text: text parts as
         they are, media parts as their tokens (``media``: part type to token
@@ -663,7 +684,9 @@ class JinjaGenerator:
             for line in (
                 f"{{% elif item['type'] == {kind!r} %}}",
                 *(
-                    [
+                    [self._no_media_token("video" if kind == "video" else "image")]
+                    if self._media_token_missing(kind)
+                    else [
                         "{% set ns.txt = ns.txt + (ns.run if ns.media else ns.run.lstrip()) %}",
                         f"{{% set ns.txt = ns.txt + {token} %}}",
                         "{% set ns.run = '' %}",
@@ -1485,6 +1508,8 @@ class JinjaGenerator:
             "{% set _c = namespace(items=[]) %}",
             "{% for _tc in m['tool_calls'] %}",
             "{% set _f = _tc['function'] if 'function' in _tc else _tc %}",
+            # ToolCallPolicy._normalize reads function["name"]
+            "{% if 'name' not in _f %}{{ raise_exception('A tool call has no name.') }}{% endif %}",
             "{% set _args = _f['arguments'] if 'arguments' in _f else {} %}",
         ]
         if policy.require_object_arguments:
