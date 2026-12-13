@@ -15,6 +15,7 @@ from .tool_policy import (DeepSeekV4ToolCallContentProcessor,
                           JsonMinifiedFormatter, JsonQwenFormatter,
                           KimiK2ToolCallContentProcessor, ToolContentProcessor,
                           ToolFormatter, ToolMainContentProcessor, ToolPolicy)
+from .segments import Segments
 from .typescript_tools import TypeScriptFormatter
 
 __all__ = [
@@ -51,6 +52,7 @@ __all__ = [
     "DeepSeekV4ToolCallContentProcessor",
     "KimiK2ToolCallContentProcessor",
     "ToolContentProcessor",
+    "Segments",
     "ToolFormatter",
     "TypeScriptFormatter",
     "ToolMainContentProcessor",

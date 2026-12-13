@@ -15,6 +15,7 @@ from ..policies import (Aliases, Argument, AssistantPolicy, By, GlobalPolicy,
                         PrefillMismatchError, ReasoningPolicy, SkillPolicy, SystemPolicy,
                         TemplateArgumentError, ToolCallPolicy, ToolPolicy,
                         ToolResultPolicy, resolve_arguments)
+from ..policies.segments import encode_pieces, strip_marks
 from .jinja_generator import JinjaGenerator
 from .renderer import Renderer
 
@@ -36,7 +37,7 @@ def _require_torch():
         ) from e
 
 
-def _glue_ids(tokenizer, text: str):
+def _glue_ids(tokenizer, text: str, segments=None):
     """Tokenize a constant template glue string, memoized per tokenizer.
 
     Glue strings (``leading`` / ``trailing``) are template constants, so their
@@ -48,21 +49,28 @@ def _glue_ids(tokenizer, text: str):
     """
     if not text:
         return []
+
+    def encode():
+        if segments is not None:
+            return encode_pieces(tokenizer, segments, text)
+        return tokenizer.encode(text, add_special_tokens=False)
+
     cache = getattr(tokenizer, "_chat_bricks_glue_ids", None)
     if cache is None:
         cache = {}
         try:
             tokenizer._chat_bricks_glue_ids = cache
         except Exception:  # pragma: no cover - exotic tokenizer objects
-            return tokenizer.encode(text, add_special_tokens=False)
-    ids = cache.get(text)
+            return encode()
+    key = (text, segments.control_tokens if segments is not None else None)
+    ids = cache.get(key)
     if ids is None:
-        ids = tokenizer.encode(text, add_special_tokens=False)
-        cache[text] = ids
+        ids = encode()
+        cache[key] = ids
     return ids
 
 
-def _encode_element_with_token_ids(tokenizer, element: str, entry):
+def _encode_element_with_token_ids(tokenizer, element: str, entry, segments=None):
     """Token ids for one rendered element, splicing generated ids when present.
 
     ``entry`` is either None or a ``(token_ids, leading, trailing)`` triple
@@ -99,6 +107,9 @@ def _encode_element_with_token_ids(tokenizer, element: str, entry):
     ``tokenizer.encode(element, add_special_tokens=False)``.
     """
     if entry is None:
+        if segments is not None:
+            # Template.segments: piece by piece (policies.segments)
+            return encode_pieces(tokenizer, segments, element), 0
         return tokenizer.encode(element, add_special_tokens=False), 0
 
     token_ids, leading, trailing = entry
@@ -106,8 +117,8 @@ def _encode_element_with_token_ids(tokenizer, element: str, entry):
     # Glue ids are memoized per tokenizer (template constants): no tokenizer
     # call per turn. Concatenation below always builds a fresh list, so the
     # cached lists are never mutated.
-    cur = _glue_ids(tokenizer, leading) + token_ids
-    trailing_ids = _glue_ids(tokenizer, trailing)
+    cur = _glue_ids(tokenizer, leading, segments) + token_ids
+    trailing_ids = _glue_ids(tokenizer, trailing, segments)
     context_tail = 0
     if trailing_ids:
         if token_ids and token_ids[-1] == trailing_ids[0]:
@@ -227,6 +238,10 @@ class Template:
             ``require_object_arguments``, ``require_content``) also accepts ``strict``
             (default True); ``strict=False`` switches those checks off.
         aliases: The model's native names for shared arguments and message fields.
+        segments: Tokenize the prompt piece by piece, as Kimi K3 does: control
+            tokens as special tokens, each piece of message data on its own as
+            plain text (see ``chat_bricks.policies.segments``). None: the
+            elements are tokenized whole.
     """
 
     # The name of this template
@@ -292,6 +307,8 @@ class Template:
     arguments: List["Argument"] = None
     # Native names for shared arguments / message fields
     aliases: "Aliases" = None
+    # Piece-by-piece tokenization (Kimi K3)
+    segments: "Segments" = None
 
     ## vision part
     vision_start: str = None
@@ -324,6 +341,21 @@ class Template:
             if isinstance(choice, By):
                 choice.check(declared, self.name)
         self._check_tool_text_argument()
+        if self.segments is not None:
+            if self.image_token or self.video_token:
+                raise TemplateArgumentError(
+                    f"Template '{self.name}': segments does not support image or video tokens yet."
+                )
+            # Data is marked as it is filled into the policies' bricks; the
+            # legacy tool fields fill it in elsewhere.
+            if self.tool_call_policy is None and "{tool_calls}" in (self.assistant_template or ""):
+                raise TemplateArgumentError(
+                    f"Template '{self.name}': segments needs a tool_call_policy to write tool calls."
+                )
+            if self.tool_result_policy is None and self.observations_template is not None:
+                raise TemplateArgumentError(
+                    f"Template '{self.name}': segments needs a tool_result_policy to write tool results."
+                )
         # Argument-driven placeholders need the policy that fills them.
         prompt_bricks = "".join(
             brick or ""
@@ -514,7 +546,8 @@ class Template:
         prompt, elements, mask_flags, element_token_ids, _ = self._render_checked(
             messages, tools, skills, add_generation_prompt, train_on_last_turn_only, kwargs
         )
-        return prompt, elements, mask_flags, element_token_ids
+        # Data marks (segments) are only for encoding
+        return prompt, [strip_marks(e) for e in elements], mask_flags, element_token_ids
 
     def _render_checked(
         self, messages, tools, skills, add_generation_prompt, train_on_last_turn_only, kwargs
@@ -648,7 +681,9 @@ class Template:
                 action_mask.append(0)
 
         for element, mask_flag, entry in zip(elements, mask_flags, element_token_ids):
-            cur_input_ids, context_tail = _encode_element_with_token_ids(tokenizer, element, entry)
+            cur_input_ids, context_tail = _encode_element_with_token_ids(
+                tokenizer, element, entry, self.segments
+            )
             _extend_with_element(
                 input_ids, attention_mask, labels, action_mask, cur_input_ids, mask_flag, context_tail
             )
@@ -768,6 +803,12 @@ class Template:
         """
         if self.chat_template:
             return self.chat_template
+        if self.segments is not None:
+            raise NotImplementedError(
+                f"Template '{self.name}' is tokenized piece by piece (segments): a chat "
+                f"template only produces text, and tokenizing that text gives different "
+                f"token ids. Use Template.encode instead."
+            )
         return JinjaGenerator(self).generate_jinja_template()
 
     def render_with_mask(

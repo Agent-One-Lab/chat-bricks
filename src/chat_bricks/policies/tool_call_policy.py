@@ -84,12 +84,14 @@ class JsonObject:
     json: Json = dataclasses.field(default_factory=Json)
     raw_strings: bool = True
 
-    def format(self, arguments, name: str = "", tools=None, raw: str = None) -> str:
+    def format(self, arguments, name: str = "", tools=None, raw: str = None, mark=None) -> str:
+        """``mark`` wraps message data (``Template.segments``)."""
+        mark = mark or (lambda text: text)
         if raw is not None and self.raw_strings:
-            return raw
+            return mark(raw)
         if isinstance(arguments, str):
-            return arguments
-        return self.json.dumps(arguments)
+            return mark(arguments)
+        return mark(self.json.dumps(arguments))
 
 
 @dataclasses.dataclass
@@ -158,7 +160,9 @@ class PerArgument:
             f"string to be written one per argument, got {arguments!r}."
         )
 
-    def format(self, arguments, name: str = "", tools=None, raw: str = None) -> str:
+    def format(self, arguments, name: str = "", tools=None, raw: str = None, mark=None) -> str:
+        """``mark`` wraps message data (``Template.segments``): each key and value."""
+        mark = mark or (lambda text: text)
         if isinstance(arguments, str):
             arguments = self._unparsed(arguments, name)
         if not isinstance(arguments, dict):
@@ -179,7 +183,7 @@ class PerArgument:
                 text = str(value)
             else:
                 text = self.json.dumps(value)
-            values = dict(key=key, value=text, is_string="true" if is_string else "false")
+            values = dict(key=mark(key), value=mark(text), is_string="true" if is_string else "false")
             if self.type_from is not None:
                 values["type"] = self.type_from(tools, name, key, value)
             pieces.append(fill(self.argument, **values))
@@ -238,8 +242,16 @@ class ToolCallPolicy:
         return function["name"], arguments, call_id, raw
 
     def render(
-        self, tool_calls: List[Dict], tools=None, has_content: bool = False, strict: bool = True
+        self,
+        tool_calls: List[Dict],
+        tools=None,
+        has_content: bool = False,
+        strict: bool = True,
+        mark=None,
     ) -> str:
+        """``mark`` wraps message data (``Template.segments``): the name, id and
+        arguments of each call."""
+        mark = mark or (lambda text: text)
         rendered = []
         require_object = self.require_object_arguments and strict
         for index, tool_call in enumerate(tool_calls):
@@ -247,11 +259,11 @@ class ToolCallPolicy:
             rendered.append(
                 fill(
                     self.tool_call,
-                    name=name,
+                    name=mark(name),
                     arguments=self.arguments.format(
-                        arguments, name=name, tools=tools, raw=raw
+                        arguments, name=name, tools=tools, raw=raw, mark=mark
                     ),
-                    id=call_id or "",
+                    id=mark(call_id or ""),
                     index=index,
                 )
             )

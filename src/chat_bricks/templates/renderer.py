@@ -10,6 +10,7 @@ from ..errors import ConversationError
 from ..policies.global_policy import GlobalPolicy
 from ..policies.arguments import reasoning_fields, resolve_by
 from ..policies.reasoning_policy import DROPPED, OFF, SHOWN, Drop
+from ..policies.segments import strip_marks
 from ..policies.tool_policy import message_tools_refusal, message_tools_roles
 
 if TYPE_CHECKING:
@@ -49,7 +50,11 @@ class Renderer:
         policy = resolve_by(self.template.tool_call_policy, self.arguments)
         if policy is not None:
             return policy.render(
-                tool_calls, tools=self._tools, has_content=has_content, strict=self._strict()
+                tool_calls,
+                tools=self._tools,
+                has_content=has_content,
+                strict=self._strict(),
+                mark=self._data,
             )
 
         # Legacy fields: tool_calls_template / single_tool_call_template and an
@@ -224,7 +229,7 @@ class Renderer:
                     and j < len(messages)
                     and messages[j]["role"] == "user"
                 ):
-                    following_user_text = self._content_text(messages[j].get("content"))
+                    following_user_text = self._data(self._content_text(messages[j].get("content")))
                     j += 1
                 if policy.require_content and self._strict():
                     for m in group:
@@ -234,7 +239,7 @@ class Renderer:
                                 "strict=False to write it as empty)."
                             )
                 contents = [
-                    self._tool_result_text(m.get("content"), policy.content_separator)
+                    self._data(self._tool_result_text(m.get("content"), policy.content_separator))
                     for m in group
                 ]
                 preprocessed.append(
@@ -243,7 +248,7 @@ class Renderer:
                         "content": policy.render(
                             contents,
                             following_user_text,
-                            [m.get("tool_call_id", "") for m in group],
+                            [self._data(m.get("tool_call_id", "")) for m in group],
                         ),
                         "rendered": True,
                     }
@@ -264,6 +269,12 @@ class Renderer:
                 f"'{item_type}' parts."
             )
         return (self.template.vision_start or "") + token + (self.template.vision_end or "")
+
+    def _data(self, value: str) -> str:
+        """Message data as it is filled into a brick: marked as its own piece
+        for a template with ``segments`` (see ``policies.segments``)."""
+        segments = self.template.segments
+        return segments.mark(value) if segments is not None else value
 
     def _content_text(self, content) -> str:
         """Flatten message content (string, None, or typed parts) to text."""
@@ -379,8 +390,8 @@ class Renderer:
             # Any appended generation-prompt element carries no generated ids.
             element_token_ids += [None] * (len(elements) - len(element_token_ids))
 
-        # Concatenate the prompt
-        prompt = "".join(elements)
+        # Concatenate the prompt (data marks stay in the elements for encoding)
+        prompt = strip_marks("".join(elements))
 
         elements, mask_flags, element_token_ids = self._postprocess_elements(
             elements, roles, element_token_ids
@@ -452,8 +463,12 @@ class Renderer:
             for tool in tools:
                 formatted = policy.format_tools([tool], formatter)
                 items.append(single.format(tool=formatted))
-            return "".join(items)
-        return policy.format_tools(tools, formatter)
+            text = "".join(items)
+        else:
+            text = policy.format_tools(tools, formatter)
+        if self.template.segments is not None:
+            self.template.segments.check_template_text(text, "tool list", self.template.name)
+        return text
 
     def _wrap_tools_block(self, tools_raw: str) -> str:
         """Wrap the raw tool catalogue via ``tools_template`` for system-side placement.
@@ -560,7 +575,7 @@ class Renderer:
             elif current_role == Role.EXTRA:
                 elements.append(
                     self.template.extra_roles[message["role"]].format(
-                        content=self._content_text(message.get("content")),
+                        content=self._data(self._content_text(message.get("content"))),
                         tools=self._message_tools_block(message) or "",
                     )
                 )
@@ -693,7 +708,7 @@ class Renderer:
             for _, field, _, _ in string.Formatter().parse(system_template)
             if field is not None
         }
-        values["system_message"] = self._content_text(message.get("content"))
+        values["system_message"] = self._data(self._content_text(message.get("content")))
         if "tools" in values:
             # Tools attached to this message itself (never the conversation's).
             values["tools"] = self._message_tools_block(message) or ""
@@ -740,7 +755,7 @@ class Renderer:
             )
 
         return self._format_system_template(
-            system_message, tools=tools, skills=skills, system_message_given=True
+            self._data(system_message), tools=tools, skills=skills, system_message_given=True
         )
 
     def _format_system_template(
@@ -788,6 +803,7 @@ class Renderer:
                 else:
                     raise ConversationError(f"Invalid message type: {item['type']}")
 
+        text = self._data(text)
         if self.template.user_template_with_tools:
             user_message = self.template.user_template_with_tools.format(
                 content=text, tools=tools
@@ -811,7 +827,7 @@ class Renderer:
                     text += self._vision_placeholder(item["type"])
                 else:
                     raise ConversationError(f"Invalid message type: {item['type']}")
-        user_message = self.template.user_template.format(content=text)
+        user_message = self.template.user_template.format(content=self._data(text))
         return user_message
 
     # ------------------------------------------------------------------
@@ -939,7 +955,9 @@ class Renderer:
         text, recorded_level, content = parts or self._message_parts(message)
         level = reasoning.message_level(recorded_level)
         if state == SHOWN:
-            think_block = reasoning.block(text.strip(reasoning.strip) if reasoning.strip else text, level)
+            think_block = reasoning.block(
+                self._data(text.strip(reasoning.strip) if reasoning.strip else text), level
+            )
             prefill = reasoning.prefill_on(level)
         elif state == DROPPED:
             think_block = prefill = reasoning.leaves()
@@ -960,7 +978,7 @@ class Renderer:
 
         assistant_message = self.template.assistant_template.format(
             think_block=think_block,
-            content=content,
+            content=self._data(content),
             tool_calls=tool_calls_str if tool_calls_str else "",
         )
         head = self._assistant_head()
@@ -1030,6 +1048,7 @@ class Renderer:
 
         if self.template.assistant_policy.content_processor is not None:
             text = self.template.assistant_policy.content_processor(text)
+        text = self._data(text)
 
         if "{tool_calls}" in self.template.assistant_template:
             assistant_message = self.template.assistant_template.format(
@@ -1145,8 +1164,8 @@ class Renderer:
                 _prefix, content, _suffix = self._split_assistant_message(asst)
             idx = content.find(sentinel)
             if idx != -1:
-                leading = content[:idx]
-                trailing = content[idx + len(sentinel):]
+                leading = strip_marks(content[:idx])
+                trailing = strip_marks(content[idx + len(sentinel):])
         except Exception as e:  # pragma: no cover - defensive
             logger.warning(
                 "[chat-bricks] assistant-glue probe failed for %s (%s); "

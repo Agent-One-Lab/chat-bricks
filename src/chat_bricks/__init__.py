@@ -12,7 +12,7 @@ from .policies import (Aliases, Argument, AssistantPolicy, By, Drop, Effort,
                        JsonQwenFormatter, Llama32DateProcessor,
                        Qwen25AssistantContentProcessor, SystemContentProcessor,
                        SystemPolicy, ToolContentProcessor, ToolFormatter,
-                       ToolMainContentProcessor, ToolPolicy, TypeScriptFormatter)
+                       ToolMainContentProcessor, ToolPolicy, TypeScriptFormatter, Segments)
 from .registry import get_template, register_template
 from .templates import HFTemplate, Qwen3Template, Template
 from .utils import (compare_hf_template, display_messages, image_to_data_uri,
@@ -80,6 +80,7 @@ __all__ = [
     "JsonIndentedFormatter",
     "JsonMinifiedFormatter",
     "JsonQwenFormatter",
+    "Segments",
     "ToolFormatter",
     "TypeScriptFormatter",
 ]
