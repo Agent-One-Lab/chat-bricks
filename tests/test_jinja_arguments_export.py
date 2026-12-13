@@ -211,6 +211,9 @@ TOYS = {
             },
         ),
     ),
+    "results with call ids": toy(
+        tool_result_policy=ToolResultPolicy(tool_result="<tool>## Return of {tool_call_id}\n{content}</tool>", merge=False)
+    ),
     "results one turn each": toy(
         tool_result_policy=ToolResultPolicy(
             tool_result="<tool>{content}</tool>", merge=False, content_separator="\n", require_content=True

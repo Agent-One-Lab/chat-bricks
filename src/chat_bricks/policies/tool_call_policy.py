@@ -265,7 +265,9 @@ class ToolResultPolicy:
     """How tool results are written.
 
     Args:
-        tool_result: One result; contains ``{content}``.
+        tool_result: One result; contains ``{content}``, and may use
+            ``{tool_call_id}`` (the message's ``tool_call_id``; empty when it
+            has none).
         tool_results: The whole tool turn; contains ``{tool_result}``.
         separator: Text between results merged into one turn.
         merge: Consecutive tool messages share one turn. When False every tool
@@ -310,8 +312,17 @@ class ToolResultPolicy:
             tool_messages, key=lambda m: position.get(m.get("tool_call_id", ""), 0)
         )
 
-    def render(self, contents: List[str], following_user_text: Optional[str] = None) -> str:
-        parts = [fill(self.tool_result, content=content) for content in contents]
+    def render(
+        self,
+        contents: List[str],
+        following_user_text: Optional[str] = None,
+        call_ids: Optional[List[str]] = None,
+    ) -> str:
+        call_ids = call_ids or [""] * len(contents)
+        parts = [
+            fill(self.tool_result, content=content, tool_call_id=call_id)
+            for content, call_id in zip(contents, call_ids)
+        ]
         if following_user_text is not None:
             parts.append(following_user_text)
         return fill(self.tool_results, tool_result=self.separator.join(parts))

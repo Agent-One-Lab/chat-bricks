@@ -876,7 +876,9 @@ class JinjaGenerator:
         if policy is None:
             return lines + [f"{{% set _w.items = {source} %}}"]
         # ToolResultPolicy.sort and render
-        result = self._fill_expr(policy.tool_result, {"content": "_x['c']"})
+        result = self._fill_expr(policy.tool_result, {"content": "_x['c']", "tool_call_id": "_x['i']"})
+        # The result's tool_call_id, kept only when the policy writes it
+        call_id = ", 'i': m.get('tool_call_id', '')" if "{tool_call_id}" in policy.tool_result else ""
         lines.append(
             "{% macro _results(group, following, has_following) %}"
             "{% set _o = namespace(parts=[]) %}"
@@ -928,7 +930,7 @@ class JinjaGenerator:
             "{% set _q = namespace(k=0) %}",
             "{% for _id in _w.ids %}{% if _id and _id == m.get('tool_call_id', '') %}"
             "{% set _q.k = loop.index0 %}{% endif %}{% endfor %}",
-            f"{{% set _w.group = _w.group + [{{'k': _q.k, 'c': {text}}}] %}}{{% set _w.open = True %}}",
+            f"{{% set _w.group = _w.group + [{{'k': _q.k, 'c': {text}{call_id}}}] %}}{{% set _w.open = True %}}",
             *user,
             "{% else %}",
             "{% if _w.open %}" + flush + "{% endif %}",
@@ -1098,7 +1100,7 @@ class JinjaGenerator:
         if result_policy is not None:
             if not isinstance(result_policy, ToolResultPolicy):
                 raise self._unsupported("a tool-result policy chosen by an argument")
-            self._fields(result_policy.tool_result, {"content"}, "tool_result")
+            self._fields(result_policy.tool_result, {"content", "tool_call_id"}, "tool_result")
             self._fields(result_policy.tool_results, {"tool_result"}, "tool_results")
         if self._work:
             if self._trim:

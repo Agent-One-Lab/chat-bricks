@@ -240,7 +240,11 @@ class Renderer:
                 preprocessed.append(
                     {
                         "role": "tool",
-                        "content": policy.render(contents, following_user_text),
+                        "content": policy.render(
+                            contents,
+                            following_user_text,
+                            [m.get("tool_call_id", "") for m in group],
+                        ),
                         "rendered": True,
                     }
                 )
