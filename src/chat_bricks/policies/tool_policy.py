@@ -84,6 +84,7 @@ class JsonFormatter(ToolFormatter):
         format_as_list: bool = False,
         content_processor: ToolContentProcessor = None,
         ensure_ascii: bool = True,
+        sort_keys: Optional[bool] = None,
         separators=_UNSET,
         joiner=_UNSET,
     ):
@@ -103,11 +104,15 @@ class JsonFormatter(ToolFormatter):
                 before serialisation. Defaults to the identity function.
             ensure_ascii: Passed to ``json.dumps``. ``False`` writes non-ASCII
                 characters as they are instead of ``\\uXXXX`` escapes.
+            sort_keys: Passed to ``json.dumps``. ``None`` keeps the historical
+                rule: keys are sorted for compact output (no indent and
+                ``(",", ":")`` separators) and kept in order otherwise.
             separators: Deprecated name of ``json_separators``.
             joiner: Deprecated name of ``tool_separator``.
         """
         owner = type(self).__name__
         self.ensure_ascii = ensure_ascii
+        self.sort_keys = sort_keys
         self.indent = indent
         self.json_separators = renamed(owner, "separators", "json_separators", separators, json_separators, None)
         self.tool_separator = renamed(owner, "joiner", "tool_separator", joiner, tool_separator, "\n")
@@ -127,7 +132,9 @@ class JsonFormatter(ToolFormatter):
         if all(isinstance(tool, str) for tool in tools):
             return self.tool_separator.join(tools)
 
-        if self.indent is None and self.json_separators == (",", ":"):
+        if self.sort_keys is not None:
+            sort_keys = self.sort_keys
+        elif self.indent is None and self.json_separators == (",", ":"):
             sort_keys = True
         else:
             sort_keys = False
@@ -178,6 +185,9 @@ class JsonFormatter(ToolFormatter):
         a Jinja loop to apply indentation to each individual tool.
         """
 
+        if self.sort_keys is not None:
+            return self._jinja_explicit()
+
         # Serialise whole list -> one tojson call (supports indent argument)
         if self.format_as_list:
             if self.indent is None:
@@ -217,6 +227,19 @@ class JsonFormatter(ToolFormatter):
             # No indentation needed, use the simpler map approach
             separator_escaped = self._escape_separator(self.tool_separator)
             return "{{ tools | map('tojson') | join('" + separator_escaped + "') }}"
+
+
+    def _jinja_explicit(self) -> str:
+        """``jinja()`` for a formatter given ``sort_keys``: every ``json.dumps``
+        option is passed to HF's ``tojson`` filter, which accepts them all."""
+        options = f"indent={self.indent!r}, separators={self.json_separators!r}, sort_keys={self.sort_keys!r}, ensure_ascii={self.ensure_ascii!r}"
+        if self.format_as_list:
+            return f"{{{{ tools | tojson({options}) }}}}"
+        separator = self._escape_separator(self.tool_separator).replace("\n", "\\n")
+        return (
+            f"{{%- for tool in tools -%}}{{{{ tool | tojson({options}) }}}}"
+            f"{{%- if not loop.last -%}}{{{{ '{separator}' }}}}{{%- endif -%}}{{%- endfor -%}}"
+        )
 
 
 JsonFormatter.separators = renamed_property("JsonFormatter", "separators", "json_separators")
@@ -267,12 +290,16 @@ class JsonCompactFormatter(JsonFormatter):
         *,
         format_as_list: bool = True,
         content_processor: Callable[[Dict], Any] | None = None,
+        ensure_ascii: bool = True,
+        sort_keys: Optional[bool] = None,
     ):
         super().__init__(
             indent=None,
             json_separators=(",", ":"),
             format_as_list=format_as_list,
             content_processor=content_processor,
+            ensure_ascii=ensure_ascii,
+            sort_keys=sort_keys,
         )
 
 
