@@ -895,9 +895,14 @@ KIMI_K2_TOOL_RESULTS = ToolResultPolicy(
 )
 
 
+KIMI_GLOBAL = GlobalPolicy(add_bos=False)
+
+
 def _kimi_k2_instruct(name):
     return Template(
         name=name,
+        # The official encoding has no BOS, though the tokenizer defines one
+        global_policy=KIMI_GLOBAL,
         # The tool declaration comes before the system turn. Only the default
         # system turn is followed by a newline.
         system_template="{tools}<|im_system|>system<|im_middle|>{system_message}<|im_end|>",
@@ -929,6 +934,7 @@ register_template(_kimi_k2_instruct("kimi-k2-instruct-0905"))
 register_template(
     Template(
         name="kimi-k2-thinking",
+        global_policy=KIMI_GLOBAL,
         system_template="{tools}<|im_system|>system<|im_middle|>{system_message}<|im_end|>",
         tools_template="<|im_system|>tool_declare<|im_middle|>{tools}<|im_end|>",
         system_message=KIMI_K2_SYSTEM,
@@ -959,6 +965,8 @@ register_template(
 def _kimi_k25(name, reasoning, reasoning_fields=None, thinking_switch=True):
     return Template(
         name=name,
+        # The official encoding has no BOS, though the tokenizer defines one
+        global_policy=KIMI_GLOBAL,
         system_template="{tools}<|im_system|>system<|im_middle|>{system_message}<|im_end|>",
         default_system_template="{tools}",
         tools_template="<|im_system|>tool_declare<|im_middle|>{tools}<|im_end|>",

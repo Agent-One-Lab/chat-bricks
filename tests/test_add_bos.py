@@ -5,7 +5,7 @@ import pytest
 
 from chat_bricks import GlobalPolicy, Template
 
-BOS = 99
+BOS = -1  # no character encodes to it
 
 
 class Tokenizer:
@@ -45,3 +45,16 @@ def test_bos(add_bos, attributes, starts_with_bos):
     ids = toy(add_bos).encode([{"role": "user", "content": "Hi"}], Tokenizer(**attributes))["input_ids"]
     assert (ids[0] == BOS) == starts_with_bos
     assert ids[1 if starts_with_bos else 0] == ord("<")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["kimi-k2-instruct", "kimi-k2-instruct-0905", "kimi-k2-thinking", "kimi-k2.5", "kimi-k2.6", "kimi-k2.7-code"],
+)
+def test_kimi_encodes_without_bos(name):
+    """Kimi's tokenizer defines a BOS but has no add_bos_token; the official
+    apply_chat_template(tokenize=True) starts without it."""
+    from chat_bricks import get_template
+
+    ids = get_template(name).encode([{"role": "user", "content": "Hi"}], Tokenizer())["input_ids"]
+    assert BOS not in ids
