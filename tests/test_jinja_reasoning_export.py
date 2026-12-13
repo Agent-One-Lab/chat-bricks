@@ -205,12 +205,6 @@ def test_thinking_off_is_refused_without_an_off_form():
         _render(_generated(get_template("glm-4.5")), [user("Hi")], None, {"enable_thinking": False})
 
 
-@pytest.mark.parametrize("name", ["k2-horizon"])
-def test_options_without_a_translation_are_refused(name):
-    with pytest.raises(NotImplementedError, match="cannot translate"):
-        _generated(get_template(name))
-
-
 # --- Options no checkable built-in combines this way ----------------------------
 
 

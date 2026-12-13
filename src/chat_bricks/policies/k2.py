@@ -36,6 +36,13 @@ def official_template() -> str:
     return K2_HORIZON_CHAT_TEMPLATE
 
 
+def official_macros() -> str:
+    """The macro definitions of the official template, unmodified (with the
+    namespaces they keep their state in)."""
+    source = official_template()
+    return source[source.index(_MACROS_START) : source.index(_MACROS_END)]
+
+
 def _raise(message):
     # The official template's own complaints about a tool definition or message.
     raise ConversationError(message)
@@ -52,8 +59,7 @@ def _compiled(entry: str):
             "Install it with: pip install jinja2"
         ) from e
 
-    source = official_template()
-    macros = source[source.index(_MACROS_START) : source.index(_MACROS_END)]
+    macros = official_macros()
     # Same environment settings transformers uses for chat templates.
     env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
     env.filters["tojson"] = lambda value, **kwargs: json.dumps(
@@ -101,10 +107,16 @@ class K2ToolPresentation(ToolFormatter):
         )
         return _render(template, tools=tools, fmt=self.presentation_format)
 
+    def jinja_definitions(self) -> str:
+        """The official macros, written once at the top of a generated template."""
+        return official_macros()
+
     def jinja(self) -> str:
-        raise NotImplementedError(
-            "K2ToolPresentation has no stand-alone Jinja snippet; the k2-horizon "
-            "template ships the official chat template instead."
+        """The body of a macro whose argument is ``tools``, as ``format``."""
+        fmt = repr(self.presentation_format)
+        return (
+            f"{{{{- validate_tools(tools, {fmt} != 'json') }}}}"
+            f"{{{{- render_tool_presentation(tools, {fmt}) }}}}"
         )
 
 
@@ -116,3 +128,11 @@ class K2ArgumentType:
     def __call__(self, tools, tool_name: str, key: str, value) -> str:
         template = _compiled("{{- render_arg_type(tools, tool_name, key, value) }}")
         return _render(template, tools=tools or [], tool_name=tool_name, key=key, value=value)
+
+    def jinja_definitions(self) -> str:
+        """The official macros, written once at the top of a generated template."""
+        return official_macros()
+
+    def jinja(self, tools: str, tool_name: str, key: str, value: str) -> str:
+        """A Jinja expression for ``__call__`` with the given expressions."""
+        return f"render_arg_type({tools} or [], {tool_name}, {key}, {value})"
