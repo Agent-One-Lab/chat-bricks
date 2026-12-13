@@ -116,6 +116,11 @@ class PerArgument:
             (e.g. ``""``, ``"Paris"`` or ``"[1, 2]"``) have no keys. ``"reject"``
             raises ``ConversationError``. ``"as_argument"`` writes the string as
             one argument named ``arguments``, as DeepSeek-V4's encoders do.
+            ``"block"`` writes the string once into ``block`` instead of the
+            arguments, and ``""`` as no arguments, as Kimi K3 does; the string
+            is not decoded a second time.
+        block: The text for an unparsed string with ``unparsed_string="block"``;
+            contains ``{value}``.
         raw_values: How values are written when the arguments arrive as a JSON
             object string. ``"reencode"`` encodes them again with ``json``.
             ``"keep"`` writes each value with its text in the string (``[1,2]``
@@ -138,14 +143,17 @@ class PerArgument:
     scalars: str = "json"
     unparsed_string: str = "reject"
     raw_values: str = "reencode"
+    block: str = ""
 
     def __post_init__(self):
         if self.strings not in ("verbatim", "json"):
             raise ValueError("PerArgument.strings must be 'verbatim' or 'json'.")
         if self.scalars not in ("json", "python"):
             raise ValueError("PerArgument.scalars must be 'json' or 'python'.")
-        if self.unparsed_string not in ("reject", "as_argument"):
-            raise ValueError("PerArgument.unparsed_string must be 'reject' or 'as_argument'.")
+        if self.unparsed_string not in ("reject", "as_argument", "block"):
+            raise ValueError("PerArgument.unparsed_string must be 'reject', 'as_argument' or 'block'.")
+        if (self.unparsed_string == "block") != ("{value}" in self.block):
+            raise ValueError("PerArgument.block must contain {value}, and is used only with unparsed_string='block'.")
         if self.raw_values not in ("reencode", "keep"):
             raise ValueError("PerArgument.raw_values must be 'reencode' or 'keep'.")
         if self.raw_values == "keep" and self.scalars == "python":
@@ -194,6 +202,8 @@ class PerArgument:
         """``mark`` wraps message data (``Template.segments``): each key and value."""
         mark = mark or (lambda text: text)
         source = raw if isinstance(arguments, dict) else None
+        if isinstance(arguments, str) and self.unparsed_string == "block":
+            return fill(self.block, value=mark(arguments)) if arguments else ""
         if isinstance(arguments, str):
             arguments, source = self._unparsed(arguments, name)
         if not isinstance(arguments, dict):

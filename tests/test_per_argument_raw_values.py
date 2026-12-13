@@ -69,3 +69,36 @@ def test_settings_are_checked():
         PerArgument("{value}", raw_values="slice")
     with pytest.raises(ValueError, match="scalars='json'"):
         PerArgument("{value}", raw_values="keep", scalars="python")
+
+
+BLOCK = PerArgument(
+    "<{key}>{value}</{key}>", raw_values="keep", unparsed_string="block", block="<json>{value}</json>"
+)
+
+
+@pytest.mark.parametrize(
+    "arguments, expected",
+    [
+        ("Paris", "<json>Paris</json>"),
+        ("[1,2]", "<json>[1,2]</json>"),
+        ("null", "<json>null</json>"),
+        ("{bad", "<json>{bad</json>"),
+        (json.dumps('{"a":1}'), '<json>"{\\"a\\":1}"</json>'),
+        ("", ""),
+        (None, ""),
+        ('{"a":1}', "<a>1</a>"),
+    ],
+)
+def test_block_writes_an_unparsed_string_once(arguments, expected):
+    assert render(BLOCK, arguments) == expected
+
+
+def test_block_value_is_marked():
+    assert BLOCK.format("x", mark=lambda t: f"[{t}]") == "<json>[x]</json>"
+
+
+def test_block_settings_are_checked():
+    with pytest.raises(ValueError, match="block"):
+        PerArgument("{value}", unparsed_string="block")
+    with pytest.raises(ValueError, match="block"):
+        PerArgument("{value}", block="<j>{value}</j>")
