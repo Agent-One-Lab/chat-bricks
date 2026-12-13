@@ -7,7 +7,7 @@ from .reasoning_policy import (Drop, Effort, Keep, PrefillMismatchError,
 from .system_policy import (Llama32DateProcessor, SystemContentProcessor,
                             SystemPolicy)
 from .skill_policy import SkillPolicy
-from .tool_call_policy import (Json, JsonObject, PerArgument, ToolCallPolicy,
+from .tool_call_policy import (Json, JsonObject, JsonType, PerArgument, ToolCallPolicy,
                                ToolResultPolicy)
 from .tool_policy import (DeepSeekV4ToolCallContentProcessor,
                           JsonCompactFormatter, JsonFormatter,
@@ -21,6 +21,7 @@ from .typescript_tools import TypeScriptFormatter
 __all__ = [
     "Json",
     "JsonObject",
+    "JsonType",
     "PerArgument",
     "ToolCallPolicy",
     "ToolResultPolicy",

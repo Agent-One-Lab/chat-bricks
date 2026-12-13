@@ -69,6 +69,37 @@ class Json:
         )
 
 
+class JsonType:
+    """``PerArgument.type_from`` giving the JSON type of the value itself:
+    ``boolean``, ``null``, ``number``, ``string``, ``object`` or ``array``
+    (Kimi K3). The tool's declared types are not read."""
+
+    def __call__(self, tools, tool_name: str, key: str, value) -> str:
+        if isinstance(value, bool):
+            return "boolean"
+        if value is None:
+            return "null"
+        if isinstance(value, (int, float)):
+            return "number"
+        if isinstance(value, str):
+            return "string"
+        if isinstance(value, dict):
+            return "object"
+        if isinstance(value, (list, tuple)):
+            return "array"
+        raise ConversationError(
+            f"Argument '{key}' of tool call '{tool_name}' is a {type(value).__name__}, not a JSON value."
+        )
+
+    def jinja(self, tools: str, tool_name: str, key: str, value: str) -> str:
+        """A Jinja expression for ``__call__`` with the given expressions."""
+        v = value
+        return (
+            f"('boolean' if {v} is boolean else 'null' if {v} is none else 'number' if {v} is number"
+            f" else 'string' if {v} is string else 'object' if {v} is mapping else 'array')"
+        )
+
+
 @dataclasses.dataclass
 class JsonObject:
     """Arguments written as one JSON object: ``{"city": "Paris", "days": 3}``.

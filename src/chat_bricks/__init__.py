@@ -2,7 +2,7 @@ from .chat import Chat
 from .constants import Role, ToolPlacement
 from .errors import ConversationError
 from .policies import (Aliases, Argument, AssistantPolicy, By, Drop, Effort,
-                       GlobalPolicy, Json, JsonCompactFormatter, JsonObject,
+                       GlobalPolicy, Json, JsonCompactFormatter, JsonObject, JsonType,
                        Keep, PerArgument, PrefillMismatchError,
                        ReasoningPolicy,
                        TemplateArgumentError, ToolCallPolicy,
@@ -37,6 +37,7 @@ __all__ = [
     "ConversationError",
     "Json",
     "JsonObject",
+    "JsonType",
     "PerArgument",
     "ToolCallPolicy",
     "ToolResultPolicy",
