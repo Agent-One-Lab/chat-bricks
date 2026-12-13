@@ -4,7 +4,7 @@ import re
 import string
 from typing import TYPE_CHECKING, Dict, List
 
-from ..policies.arguments import By
+from ..policies.arguments import By, reasoning_fields
 from ..policies.reasoning_policy import REASONING_PLACEHOLDER, TAG_PLACEHOLDER, Drop, Keep
 from ..constants import ToolPlacement
 from ..policies.tool_call_policy import JsonObject, PerArgument, ToolCallPolicy, ToolResultPolicy
@@ -1478,14 +1478,14 @@ class JinjaGenerator:
         elif levels:
             # Only a native field records a level (Effort.message_field)
             lines.append("{% set _a.level = none %}")
-        lines += [
-            "{% if m['reasoning_content'] is string %}{% set _a.reasoning = m['reasoning_content'] %}",
-            "{% elif m['reasoning'] is string %}{% set _a.reasoning = m['reasoning'] %}",
-        ]
-        for field, level in message_effort.items():
+        # The first field holding a string (Aliases.reasoning_fields); a native
+        # field also records its level
+        fields = list(reasoning_fields(aliases))
+        for index, field in enumerate(fields):
+            level = message_effort.get(field)
             lines.append(
-                f"{{% elif m[{field!r}] is string %}}{{% set _a.reasoning = m[{field!r}] %}}"
-                + (f"{{% set _a.level = {level!r} %}}" if levels else "")
+                f"{{% {'if' if index == 0 else 'elif'} m[{field!r}] is string %}}{{% set _a.reasoning = m[{field!r}] %}}"
+                + (f"{{% set _a.level = {level!r} %}}" if levels and field in message_effort else "")
             )
         if reasoning.inline_tags is not None:
             open_tag, close_tag = reasoning.inline_tags
@@ -1495,7 +1495,6 @@ class JinjaGenerator:
                 f"{{% set _a.txt = _a.txt.split({close_tag!r})[-1]{lstrip} %}}",
             ]
         if reasoning.require_reasoning:
-            fields = ["reasoning_content", "reasoning"] + list(message_effort)
             message = (
                 f"Assistant message has no reasoning: provide one of {fields} as a string "
                 f"(an empty string is allowed), or render with strict=False."

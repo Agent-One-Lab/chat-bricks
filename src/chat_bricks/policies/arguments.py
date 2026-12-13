@@ -123,10 +123,29 @@ class Aliases:
             record a turn's effort by which field holds its reasoning.
             Example (K2): ``{"think_fast": "medium"}`` means a message with a
             ``think_fast`` field has that text as its reasoning at ``medium``.
+        reasoning_fields: The message fields a turn's reasoning is read from,
+            in the order the official template tries them: the first one
+            holding a string is used. ``None`` means ``reasoning_content``,
+            ``reasoning``, then the ``message_effort`` fields. Must list every
+            ``message_effort`` field. Example (Kimi K2.6):
+            ``("reasoning", "reasoning_content")``.
     """
 
     arguments: Dict[str, Tuple[str, Dict[Any, Any]]] = dataclasses.field(default_factory=dict)
     message_effort: Dict[str, str] = dataclasses.field(default_factory=dict)
+    reasoning_fields: Optional[Tuple[str, ...]] = None
+
+    def __post_init__(self):
+        if self.reasoning_fields is None:
+            return
+        self.reasoning_fields = tuple(self.reasoning_fields)
+        if len(set(self.reasoning_fields)) != len(self.reasoning_fields):
+            raise TemplateArgumentError(f"Aliases.reasoning_fields lists a field twice: {self.reasoning_fields!r}.")
+        missing = [f for f in self.message_effort if f not in self.reasoning_fields]
+        if missing:
+            raise TemplateArgumentError(
+                f"Aliases.reasoning_fields must list every message_effort field; missing {missing!r}."
+            )
 
     def apply(self, kwargs: Dict[str, Any], template_name: str = "") -> Dict[str, Any]:
         """Translate native argument names in ``kwargs`` to the shared names."""
@@ -152,6 +171,19 @@ class Aliases:
                 )
             out[key_out] = value
         return out
+
+
+DEFAULT_REASONING_FIELDS = ("reasoning_content", "reasoning")
+
+
+def reasoning_fields(aliases: Optional[Aliases]) -> Tuple[str, ...]:
+    """The fields a turn's reasoning is read from, first match wins
+    (``Aliases.reasoning_fields``)."""
+    if aliases is None:
+        return DEFAULT_REASONING_FIELDS
+    if aliases.reasoning_fields is not None:
+        return aliases.reasoning_fields
+    return DEFAULT_REASONING_FIELDS + tuple(aliases.message_effort)
 
 
 def resolve_arguments(

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Dict, List, Tuple, Union
 from ..constants import Role, ToolPlacement
 from ..errors import ConversationError
 from ..policies.global_policy import GlobalPolicy
-from ..policies.arguments import resolve_by
+from ..policies.arguments import reasoning_fields, resolve_by
 from ..policies.reasoning_policy import DROPPED, OFF, SHOWN, Drop
 from ..policies.tool_policy import message_tools_refusal, message_tools_roles
 
@@ -881,24 +881,22 @@ class Renderer:
     def _raw_message_parts(self, message: Dict) -> Tuple[str, object, str]:
         """A message's ``(reasoning, recorded effort level, content text)``.
 
-        ``reasoning_content`` is the canonical field and ``reasoning`` its common
-        alias. Templates may add native fields that also record the effort level
-        (``Aliases.message_effort``); the canonical field wins when both exist.
-        Without any field, reasoning written inline in the content is taken out
-        of it when the policy names ``inline_tags``.
+        The reasoning is the first field in ``reasoning_fields(aliases)`` that
+        holds a string: by default ``reasoning_content``, its common alias
+        ``reasoning``, then the native fields that also record the effort level
+        (``Aliases.message_effort``). Without any field, reasoning written inline
+        in the content is taken out of it when the policy names ``inline_tags``.
         """
         content = self._content_text(message.get("content"))
         aliases = self.template.aliases
-        for field in ("reasoning_content", "reasoning"):
+        fields = list(reasoning_fields(aliases))
+        for field in fields:
             if isinstance(message.get(field), str):
+                if aliases is not None and field in aliases.message_effort:
+                    return message[field], aliases.message_effort[field], content
                 return message[field], self._recorded_level(message, aliases), content
-        if aliases is not None:
-            for field, field_level in aliases.message_effort.items():
-                if isinstance(message.get(field), str):
-                    return message[field], field_level, content
         inline, content = self.template.reasoning.split_inline(content)
         if inline is None and self.template.reasoning.require_reasoning and self._strict():
-            fields = ["reasoning_content", "reasoning"] + list(aliases.message_effort if aliases else [])
             raise ConversationError(
                 f"Assistant message has no reasoning: provide one of {fields} as a string "
                 f"(an empty string is allowed), or render with strict=False."

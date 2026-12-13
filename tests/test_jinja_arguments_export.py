@@ -66,6 +66,14 @@ CONVERSATIONS = {
     "recorded level": ([user("Hi"), assistant("Hello", "Greet.", reasoning_effort="low"), user("Why?")], None),
     "unknown recorded level": ([user("Hi"), assistant("Hello", "Greet.", reasoning_effort="max"), user("Why?")], None),
     "no reasoning": ([user("Hi"), assistant("Hello"), user("Why?")], None),
+    "two reasoning fields": (
+        [user("Hi"), dict(assistant("Hello", "From content."), reasoning="From alias."), user("Why?")],
+        None,
+    ),
+    "a native field and reasoning_content": (
+        [user("Hi"), assistant("Hello", "From content.", think_fast="Quick."), user("Why?")],
+        None,
+    ),
     "no reasoning and a recorded level": ([user("Hi"), assistant("Hello", reasoning_effort="low"), user("Why?")], None),
     "tool calls": (
         [
@@ -199,6 +207,24 @@ TOYS = {
             ),
         ),
         aliases=Aliases(message_effort={"think": "high", "think_fast": "low"}),
+    ),
+    "native fields read first": toy(
+        reasoning=ReasoningPolicy(
+            think_block="<{think_tag}>{reasoning_content}</{think_tag}>",
+            off="<off/>",
+            history=Keep(),
+            effort=Effort(
+                levels=["high", "low"], default="high", tag={"high": "think", "low": "think_fast"}, message_field=False
+            ),
+        ),
+        aliases=Aliases(
+            message_effort={"think": "high", "think_fast": "low"},
+            reasoning_fields=("think", "think_fast", "reasoning_content", "reasoning"),
+        ),
+    ),
+    "reasoning read before reasoning_content": toy(
+        reasoning=ReasoningPolicy(think_block="<think>{reasoning_content}</think>", off="<off/>", history=Keep()),
+        aliases=Aliases(reasoning_fields=("reasoning", "reasoning_content")),
     ),
     "drop through the last answer": toy(
         reasoning=ReasoningPolicy(
