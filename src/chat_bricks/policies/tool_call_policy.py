@@ -5,8 +5,9 @@ placeholder it fills:
 
 * ``tool_calls`` – the wrapper around all calls of a turn; fills ``{tool_calls}``
   in ``assistant_template`` and contains ``{tool_call}``.
-* ``tool_call``  – one call; contains ``{name}`` and ``{arguments}`` (and may use
-  ``{id}`` / ``{index}``).
+* ``tool_call``  – one call; usually contains ``{name}`` and ``{arguments}``,
+  and may use ``{id}`` / ``{index}`` (Kimi writes only the id, which carries
+  the name). A call without a name is refused either way.
 * ``arguments``  – how the arguments dictionary becomes text: a
   :class:`JsonObject` or one piece of text per argument (:class:`PerArgument`).
 
@@ -207,8 +208,6 @@ class ToolCallPolicy:
     def __post_init__(self):
         if "{tool_call}" not in self.tool_calls:
             raise ValueError("ToolCallPolicy.tool_calls must contain {tool_call}.")
-        if "{name}" not in self.tool_call:
-            raise ValueError("ToolCallPolicy.tool_call must contain {name}.")
 
     @staticmethod
     def _normalize(tool_call: Dict, require_object: bool = False):

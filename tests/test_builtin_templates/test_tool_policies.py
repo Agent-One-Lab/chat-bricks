@@ -256,8 +256,8 @@ def test_fill_substitutes_once_and_leaves_other_braces_alone():
 
 
 def test_policy_definition_checks():
-    with pytest.raises(ValueError):
-        ToolCallPolicy(tool_call="no placeholder")
+    # A call may be written without its name (Kimi writes only the id)
+    ToolCallPolicy(tool_call="<call {id}>{arguments}</call>")
     with pytest.raises(ValueError):
         ToolResultPolicy(tool_result="no placeholder")
     with pytest.raises(ValueError):
