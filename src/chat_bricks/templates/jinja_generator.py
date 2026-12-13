@@ -352,19 +352,19 @@ class JinjaGenerator:
                     # With the instructions the arguments choose
                     block = "_tools_template | replace('{tools}', _fmt_tools(t))"
                 header.append(f"{{% macro _msg_tools(t) %}}{{% if t %}}{{{{ {block} }}}}{{% endif %}}{{% endmacro %}}")
-        if self._work or self.template.extra_roles:
-            # A message's content as text (Renderer._content_text)
-            image = self._no_media_token("image") if self._media_token_missing("image") else f"{{{{ {img_tok!r} }}}}"
-            video = self._no_media_token("video") if self._media_token_missing("video") else f"{{{{ {vid_tok!r} }}}}"
-            header.append(
-                "{% macro _flat(content) %}{% if content is string %}{{ content }}"
-                "{% elif content is not none %}{% for item in content %}"
-                "{% if item['type'] == 'text' %}{{ item['text'] }}"
-                f"{{% elif item['type'] in ['image', 'image_url'] %}}{image}"
-                f"{{% elif item['type'] == 'video' %}}{video}"
-                "{% else %}{{ raise_exception('Invalid message type: ' ~ item['type']) }}"
-                "{% endif %}{% endfor %}{% endif %}{% endmacro %}"
-            )
+        # A message's content as text (Renderer._content_text); system
+        # messages always use it
+        image = self._no_media_token("image") if self._media_token_missing("image") else f"{{{{ {img_tok!r} }}}}"
+        video = self._no_media_token("video") if self._media_token_missing("video") else f"{{{{ {vid_tok!r} }}}}"
+        header.append(
+            "{% macro _flat(content) %}{% if content is string %}{{ content }}"
+            "{% elif content is not none %}{% for item in content %}"
+            "{% if item['type'] == 'text' %}{{ item['text'] }}"
+            f"{{% elif item['type'] in ['image', 'image_url'] %}}{image}"
+            f"{{% elif item['type'] == 'video' %}}{video}"
+            "{% else %}{{ raise_exception('Invalid message type: ' ~ item['type']) }}"
+            "{% endif %}{% endfor %}{% endif %}{% endmacro %}"
+        )
 
         # ------------------------------------------------------------------
         #  System processor macro (if system policy has a content processor)
@@ -528,7 +528,7 @@ class JinjaGenerator:
             "{% if messages[0]['content'] is string %}",
             "{% set _resolved_system_message = messages[0]['content'] %}",
             "{% else %}",
-            "{% set _resolved_system_message = messages[0]['content'][0]['text'] %}",
+            "{% set _resolved_system_message = _flat(messages[0]['content']) %}",
             "{% endif %}",
             *self._trimmed("_resolved_system_message"),
             *(
@@ -636,7 +636,7 @@ class JinjaGenerator:
                 "{% if m['content'] is string %}",
                 "{% set _later_system = m['content'] %}",
                 "{% else %}",
-                "{% set _later_system = m['content'][0]['text'] %}",
+                "{% set _later_system = _flat(m['content']) %}",
                 "{% endif %}",
                 *self._trimmed("_later_system"),
                 f"{{{{ {self._format_expr(system_template, exprs)} }}}}",
@@ -647,7 +647,7 @@ class JinjaGenerator:
             "{% if m['content'] is string %}",
             "{% set _later_system = m['content'] %}",
             "{% else %}",
-            "{% set _later_system = m['content'][0]['text'] %}",
+            "{% set _later_system = _flat(m['content']) %}",
             "{% endif %}",
             *self._trimmed("_later_system"),
             f"{{{{ {later!r} | replace('{{system_message}}', _later_system) }}}}",

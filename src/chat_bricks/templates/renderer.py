@@ -775,10 +775,7 @@ class Renderer:
         logger.debug(
             f"[Template] Encoding system message for template: {self.template.name}"
         )
-        if isinstance(content, str):
-            system_message = content
-        else:
-            system_message = content[0]["text"]
+        system_message = self._content_text(content)
 
         if self.template.system_policy.content_processor is not None:
             system_message = self.template.system_policy.content_processor(
