@@ -354,6 +354,24 @@ class Template:
                 raise TemplateArgumentError(
                     f"Template '{self.name}': segments does not support image or video tokens yet."
                 )
+            if self.segments.text_parts == "separate_with_reasoning":
+                # Parts are kept apart only while the text is passed on unchanged
+                rewrites = [
+                    label
+                    for label, used in (
+                        ("AssistantPolicy.content_processor", self.assistant_policy.content_processor is not None),
+                        ("SystemPolicy.content_processor", self.system_policy.content_processor is not None),
+                        ("ReasoningPolicy.strip", self.reasoning is not None and bool(self.reasoning.strip)),
+                        ("GlobalPolicy.trim_content", bool(self.global_policy and self.global_policy.trim_content)),
+                        ("GlobalPolicy.user_separator", bool(self.global_policy and self.global_policy.user_separator is not None)),
+                    )
+                    if used
+                ]
+                if rewrites:
+                    raise TemplateArgumentError(
+                        f"Template '{self.name}': Segments(text_parts='separate_with_reasoning') "
+                        f"cannot be combined with {', '.join(rewrites)}."
+                    )
             # Data is marked as it is filled into the policies' bricks; the
             # legacy tool fields fill it in elsewhere.
             if self.tool_call_policy is None and "{tool_calls}" in (self.assistant_template or ""):

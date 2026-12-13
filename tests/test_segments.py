@@ -189,3 +189,44 @@ def test_control_tokens_are_required():
 
 def test_copies_keep_segments():
     assert toy().copy().segments == Segments(CONTROL)
+
+
+PARTS = [{"type": "text", "text": "One "}, {"type": "text", "text": ""}, {"type": "text", "text": "two"}]
+
+
+def plain_calls(template, messages):
+    tokenizer = RecordingTokenizer()
+    template.encode(messages, tokenizer)
+    return [text for text, special in tokenizer.calls if not special]
+
+
+@pytest.mark.parametrize("text_parts", ["join", "separate_with_reasoning"])
+def test_parts_without_reasoning_are_one_piece(text_parts):
+    template = toy(segments=Segments(CONTROL, text_parts=text_parts))
+    messages = [{"role": "user", "content": PARTS}, {"role": "assistant", "content": PARTS, "reasoning_content": ""}]
+    assert plain_calls(template, messages).count("One two") == 2
+
+
+def test_parts_with_reasoning_are_separate_pieces():
+    messages = [
+        {"role": "user", "content": PARTS},
+        {"role": "assistant", "content": PARTS, "reasoning": "R"},
+    ]
+    separate = toy(segments=Segments(CONTROL, text_parts="separate_with_reasoning"))
+    head = ["system", 'message role="user"', "One two", 'message role="assistant"', "think", "R"]
+    assert plain_calls(separate, messages) == head + ["One ", "two"]  # the empty part is no piece
+    assert plain_calls(toy(), messages) == head + ["One two"]
+    # Only the cuts differ, never the text
+    assert separate.render(messages)[:3] == toy().render(messages)[:3]
+
+
+def test_text_parts_must_be_known():
+    with pytest.raises(ValueError, match="text_parts"):
+        Segments(CONTROL, text_parts="split")
+
+
+def test_separate_parts_refuses_rewriting_content():
+    from chat_bricks import GlobalPolicy
+
+    with pytest.raises(TemplateArgumentError, match="trim_content"):
+        toy(segments=Segments(CONTROL, text_parts="separate_with_reasoning"), global_policy=GlobalPolicy(trim_content=True))

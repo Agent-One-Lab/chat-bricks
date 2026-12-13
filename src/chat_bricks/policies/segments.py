@@ -30,6 +30,19 @@ from ..errors import ConversationError
 DATA_START = "\U000F0001"
 DATA_END = "\U000F0002"
 _MARKS = (DATA_START, DATA_END)
+TEXT_PARTS = ("join", "separate_with_reasoning")
+
+
+class Parts(str):
+    """A message's text parts joined, remembering where each part starts, so
+    that each is tokenized on its own (``Segments.text_parts``). String
+    operations return a plain ``str``, which is one piece."""
+
+    def __new__(cls, parts):
+        parts = tuple(str(part) for part in parts)
+        text = super().__new__(cls, "".join(parts))
+        text.parts = parts
+        return text
 
 
 @dataclasses.dataclass
@@ -38,17 +51,27 @@ class Segments:
 
     Args:
         control_tokens: The special tokens the template's text is cut at.
+        text_parts: How the text parts of a message's content are tokenized.
+            ``"join"``: as one piece (Kimi K3). ``"separate_with_reasoning"``:
+            one piece per part when the message has a non-empty reasoning
+            field, otherwise as one piece (Kimi K3.1). Empty parts are no piece.
     """
 
     control_tokens: Tuple[str, ...]
+    text_parts: str = "join"
 
     def __post_init__(self):
+        if self.text_parts not in TEXT_PARTS:
+            raise ValueError(f"Segments.text_parts must be one of {TEXT_PARTS}.")
         self.control_tokens = tuple(self.control_tokens)
         if not self.control_tokens or not all(isinstance(t, str) and t for t in self.control_tokens):
             raise ValueError("Segments.control_tokens must be non-empty strings.")
 
     def mark(self, value) -> str:
-        """``value`` wrapped as one piece of data; empty text stays empty."""
+        """``value`` wrapped as one piece of data (``Parts``: one per part);
+        empty text stays empty."""
+        if isinstance(value, Parts):
+            return "".join(self.mark(part) for part in value.parts)
         value = "" if value is None else str(value)
         if any(mark in value for mark in _MARKS):
             raise ConversationError(

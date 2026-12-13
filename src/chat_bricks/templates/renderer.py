@@ -10,7 +10,7 @@ from ..errors import ConversationError
 from ..policies.global_policy import GlobalPolicy
 from ..policies.arguments import reasoning_fields, resolve_by
 from ..policies.reasoning_policy import DROPPED, OFF, SHOWN, Drop
-from ..policies.segments import strip_marks
+from ..policies.segments import Parts, strip_marks
 from ..policies.tool_policy import message_tools_refusal, message_tools_roles
 
 if TYPE_CHECKING:
@@ -270,6 +270,22 @@ class Renderer:
             )
         return (self.template.vision_start or "") + token + (self.template.vision_end or "")
 
+    def _separate_parts(self, message: Dict) -> Dict:
+        """``Segments(text_parts="separate_with_reasoning")``: the text parts
+        of a message with a non-empty reasoning field, as ``Parts``."""
+        content = message.get("content")
+        if not isinstance(content, list) or len(content) < 2:
+            return message
+        if not all(isinstance(part, dict) and part.get("type") == "text" for part in content):
+            # Media parts: the template refuses them later
+            return message
+        if not any(
+            isinstance(message.get(field), str) and message[field] != ""
+            for field in reasoning_fields(self.template.aliases)
+        ):
+            return message
+        return {**message, "content": [{"type": "text", "text": Parts(part["text"] for part in content)}]}
+
     def _data(self, value: str) -> str:
         """Message data as it is filled into a brick: marked as its own piece
         for a template with ``segments`` (see ``policies.segments``)."""
@@ -282,6 +298,9 @@ class Renderer:
             return ""
         if isinstance(content, str):
             return content
+        if len(content) == 1 and content[0].get("type") == "text" and isinstance(content[0]["text"], str):
+            # Kept as given (a Parts stays Parts)
+            return content[0]["text"]
         text = ""
         for item in content:
             if item["type"] == "text":
@@ -370,6 +389,9 @@ class Renderer:
         self._has_tools = bool(self._tools)
         if self._global_policy.trim_content:
             messages = [self._trimmed(message) for message in messages]
+        segments = self.template.segments
+        if segments is not None and segments.text_parts == "separate_with_reasoning":
+            messages = [self._separate_parts(message) for message in messages]
         work_messages = self._preprocess_messages(messages)
         self._boundary_idx = self._find_history_boundary(work_messages)
         work_messages, tools_raw, tools_block, insert_tools_idx = self._insert_tools(
@@ -803,20 +825,8 @@ class Renderer:
         return system_template.format(**values)
 
     def _encode_user_message_with_tools(self, content, tools: str, name: str = "") -> str:
-        # Handle both string content and list content formats
-        if isinstance(content, str):
-            text = content
-        else:
-            text = ""
-            for item in content:
-                if item["type"] == "text":
-                    text += item["text"]
-                elif item["type"] in ["image", "image_url"]:
-                    text += self._vision_placeholder(item["type"])
-                elif item["type"] == "video":
-                    text += self._vision_placeholder(item["type"])
-                else:
-                    raise ConversationError(f"Invalid message type: {item['type']}")
+        # String or list content (list(None) raises, as before)
+        text = content if isinstance(content, str) else self._content_text(list(content))
 
         text = self._data(text)
         if self.template.user_template_with_tools:
@@ -828,20 +838,8 @@ class Renderer:
         return user_message
 
     def _encode_user_message(self, content, name: str = "") -> str:
-        # Handle both string content and list content formats
-        if isinstance(content, str):
-            text = content
-        else:
-            text = ""
-            for item in content:
-                if item["type"] == "text":
-                    text += item["text"]
-                elif item["type"] in ["image", "image_url"]:
-                    text += self._vision_placeholder(item["type"])
-                elif item["type"] == "video":
-                    text += self._vision_placeholder(item["type"])
-                else:
-                    raise ConversationError(f"Invalid message type: {item['type']}")
+        # String or list content (list(None) raises, as before)
+        text = content if isinstance(content, str) else self._content_text(list(content))
         user_message = self.template.user_template.format(content=self._data(text), name=name)
         return user_message
 
