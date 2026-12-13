@@ -348,6 +348,29 @@ class ToolCallPolicy:
         return (self.after_content if has_content else "") + block
 
 
+def _call_positions(tool_calls: List) -> Dict[str, tuple]:
+    """``{str(id): (position, name)}`` of a turn's calls; the first of
+    repeated ids counts, calls without an id are skipped."""
+    positions: Dict[str, tuple] = {}
+    for position, call in enumerate(tool_calls):
+        if not isinstance(call, dict) or call.get("id") is None:
+            continue
+        function = call.get("function")
+        name = function.get("name") if isinstance(function, dict) else call.get("name")
+        positions.setdefault(str(call["id"]), (position, name))
+    return positions
+
+
+def _answered_by(result: Dict, name: Optional[str]) -> Dict:
+    """A tool message named after the call it answers."""
+    if name is None:
+        return result
+    result = dict(result, tool=name)
+    if "name" in result:
+        result["name"] = name
+    return result
+
+
 @dataclasses.dataclass
 class ToolResultPolicy:
     """How tool results are written.
@@ -378,6 +401,12 @@ class ToolResultPolicy:
             sorts merged results by the order of the calls they answer (matched
             by ``tool_call_id``; results without a known id keep their place
             at the front, as stable sorting leaves them).
+            ``"call_when_all_match"`` (Kimi K3) sorts each run of consecutive
+            tool messages, merged or not, by the order of the last assistant
+            turn's calls only when every one of them answers a call (by
+            ``tool_call_id``, else ``id``); each then takes its call's name as
+            ``tool`` (and ``name``, when it has one). A run with any other
+            result is left as it is.
     """
 
     tool_result: str = "{content}"
@@ -395,10 +424,42 @@ class ToolResultPolicy:
             raise ValueError("ToolResultPolicy.tool_result must contain {content}.")
         if "{tool_result}" not in self.tool_results:
             raise ValueError("ToolResultPolicy.tool_results must contain {tool_result}.")
-        if self.order not in ("message", "call"):
-            raise ValueError("ToolResultPolicy.order must be 'message' or 'call'.")
+        if self.order not in ("message", "call", "call_when_all_match"):
+            raise ValueError("ToolResultPolicy.order must be 'message', 'call' or 'call_when_all_match'.")
         if self.merge_following_user and not self.merge:
             raise ValueError("merge_following_user needs merge=True.")
+
+    def reorder(self, messages: List[Dict]) -> List[Dict]:
+        """``order="call_when_all_match"``: the conversation with each run of
+        consecutive tool messages in call order, when every one answers a call
+        of the last assistant turn. The given messages are not changed."""
+        if self.order != "call_when_all_match":
+            return messages
+        output: List[Dict] = []
+        calls: Dict[str, tuple] = {}
+        i = 0
+        while i < len(messages):
+            message = messages[i]
+            if message.get("role") == "assistant":
+                calls = _call_positions(message.get("tool_calls") or [])
+            if message.get("role") != "tool":
+                output.append(message)
+                i += 1
+                continue
+            j = i
+            while j < len(messages) and messages[j].get("role") == "tool":
+                j += 1
+            run = messages[i:j]
+            matched = []
+            for result in run:
+                call_id = result.get("tool_call_id", result.get("id"))
+                matched.append(calls.get(str(call_id)) if call_id is not None else None)
+            if all(match is not None for match in matched):
+                order = sorted(range(len(run)), key=lambda k: matched[k][0])
+                run = [_answered_by(run[k], matched[k][1]) for k in order]
+            output.extend(run)
+            i = j
+        return output
 
     def sort(self, tool_messages: List[Dict], call_ids: List[str]) -> List[Dict]:
         if self.order != "call" or len(tool_messages) < 2 or not call_ids:

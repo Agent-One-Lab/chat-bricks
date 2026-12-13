@@ -196,6 +196,7 @@ class Renderer:
         order (if it asks for that), and optionally joined by the user message
         that follows them.
         """
+        messages = policy.reorder(messages)
         preprocessed = []
         call_ids: List[str] = []
         # The last assistant turn's calls and the tool messages seen since it

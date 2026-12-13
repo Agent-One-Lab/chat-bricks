@@ -138,9 +138,10 @@ class Chat:
             if "name" in message and getattr(self.template, "name_template", None) is not None:
                 hf_message["name"] = message["name"]
             # The tool a result came from, for templates that label results
-            # with it ({tool_name})
+            # with it ({tool_name}), and the id of the call it answers when it
+            # is given as ``id`` (order="call_when_all_match")
             if hf_message["role"] == "tool":
-                for key in ("tool", "name"):
+                for key in ("tool", "name", "id"):
                     if key in message:
                         hf_message[key] = message[key]
             # Reasoning must survive normalization: HF chat templates (e.g.
