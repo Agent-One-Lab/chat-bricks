@@ -11,7 +11,13 @@ Known differences, each checked below:
   official templates ignore them);
 * a message's ``name`` field is not written: the role label always is;
 * the shared reasoning arguments (``preserve_thinking``) work on models whose
-  official template has no such switch and ignores them.
+  official template has no such switch and ignores them;
+* from K2.5 on, a ``tools_ts_str`` the caller passes along with tools is
+  written; the official tokenizer replaces it with its own.
+
+From K2.5 on the generated template, like the official one, writes the tools
+from ``tools_ts_str``, which Kimi's tokenizer builds; the check below passes it
+the same way.
 """
 
 import copy
@@ -22,6 +28,7 @@ import pytest
 from transformers.utils.chat_template_utils import _compile_jinja_template
 
 from chat_bricks import Chat, ConversationError, TemplateArgumentError, get_template
+from chat_bricks.policies.typescript_tools import deep_sort_dict, encode_tools_to_typescript_style
 
 FIXTURES = Path(__file__).parent / "fixtures" / "kimi_k2"
 # golden file name -> builtin template
@@ -29,9 +36,12 @@ MODELS = {
     "k2-instruct": "kimi-k2-instruct",
     "k2-instruct-0905": "kimi-k2-instruct-0905",
     "k2-thinking": "kimi-k2-thinking",
+    "k2.5": "kimi-k2.5",
 }
 # Shared arguments a model accepts although its official template ignores them
-SHARED_ONLY = {"k2-thinking": {"preserve_thinking"}}
+SHARED_ONLY = {"k2-thinking": {"preserve_thinking"}, "k2.5": {"preserve_thinking"}}
+# Models whose tokenizer builds tools_ts_str
+TYPESCRIPT_TOOLS = {"k2.5"}
 # Cases the builtins refuse, with the error they raise
 REFUSED = {"media": ConversationError, "tools_on_system_message": ConversationError}
 # Cases written differently on purpose
@@ -58,12 +68,11 @@ def _id(item):
 
 
 def _undeclared(model, case):
-    declared = {a.name for a in get_template(MODELS[model]).declared_arguments()}
+    template = get_template(MODELS[model])
+    declared = {a.name for a in template.declared_arguments()}
+    if template.aliases is not None:
+        declared |= set(template.aliases.arguments)
     return sorted(set(case["kwargs"]) - declared)
-
-
-def _default(model, name):
-    return {a.name: a.default for a in get_template(MODELS[model]).declared_arguments()}[name]
 
 
 def _ours(model, case, messages=None):
@@ -82,11 +91,12 @@ def test_chat_matches_official_template(item):
         with pytest.raises(REFUSED[case["name"]]):
             _ours(model, case)
     elif SHARED_ONLY.get(model, set()) & set(case["kwargs"]):
+        # Without the argument, as the official template reads the case
         without = {k: v for k, v in case["kwargs"].items() if k not in SHARED_ONLY[model]}
-        if any(case["kwargs"][k] != _default(model, k) for k in SHARED_ONLY[model] & set(case["kwargs"])):
-            assert _ours(model, case) != case["output"]
-        else:
-            assert _ours(model, dict(case, kwargs=without)) == _ours(model, case) == case["output"]
+        assert _ours(model, dict(case, kwargs=without)) == case["output"]
+    elif model in TYPESCRIPT_TOOLS and case["tools"] and case["kwargs"].get("tools_ts_str"):
+        assert case["kwargs"]["tools_ts_str"] in _ours(model, case)
+        assert case["kwargs"]["tools_ts_str"] not in case["output"]
     elif case["name"] in NAME_IGNORED:
         nameless = [{k: v for k, v in m.items() if k != "name"} for m in case["messages"]]
         assert _ours(model, case) == _ours(model, case, nameless) != case["output"]
@@ -106,13 +116,17 @@ def test_generated_jinja_matches_chat(item, generated):
     arguments the model does not declare it cannot see, so it renders as Chat
     does without them (the official template ignores them too)."""
     model, case = item
+    kwargs = dict(case["kwargs"])
+    if model in TYPESCRIPT_TOOLS and case["tools"] and "tools_ts_str" not in kwargs:
+        # What the tokenizer passes (tokenization_kimi.py)
+        kwargs["tools_ts_str"] = encode_tools_to_typescript_style(deep_sort_dict(case["tools"]))
 
     def jinja():
         return generated[model].render(
             messages=copy.deepcopy(case["messages"]),
             tools=case["tools"],
             add_generation_prompt=case["add_generation_prompt"],
-            **case["kwargs"],
+            **kwargs,
         )
 
     undeclared = _undeclared(model, case)

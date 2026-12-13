@@ -6,7 +6,7 @@ from ..policies import (Aliases, Argument, AssistantPolicy, By, Drop, Effort,
                         Llama32DateProcessor, PerArgument,
                         Qwen25AssistantContentProcessor, ReasoningPolicy,
                         SystemPolicy, ToolCallPolicy, ToolMainContentProcessor,
-                        ToolPolicy, ToolResultPolicy)
+                        ToolPolicy, ToolResultPolicy, TypeScriptFormatter)
 from ..policies.assistant_policy import AssistantContentProcessor
 from ..policies.k2 import K2ArgumentType, K2ToolPresentation
 from ..policies.k2 import official_template as k2_official_template
@@ -949,6 +949,45 @@ register_template(
         tool_policy=ToolPolicy(formatter=JsonCompactFormatter(sort_keys=True, ensure_ascii=False)),
         tool_call_policy=KIMI_K2_TOOL_CALLS,
         tool_result_policy=KIMI_K2_TOOL_RESULTS,
+    )
+)
+
+# moonshotai/Kimi-K2.5 and later: no default system turn; tools written as the
+# TypeScript-style declaration the tokenizer builds (tools_ts_str), which the
+# generated template reads as the official one does; thinking=False writes an
+# empty think block everywhere, including the generation prompt.
+def _kimi_k25(name, reasoning):
+    return Template(
+        name=name,
+        system_template="{tools}<|im_system|>system<|im_middle|>{system_message}<|im_end|>",
+        default_system_template="{tools}",
+        tools_template="<|im_system|>tool_declare<|im_middle|>{tools}<|im_end|>",
+        user_template="<|im_user|>user<|im_middle|>{content}<|im_end|>",
+        assistant_template="<|im_assistant|>assistant<|im_middle|>{think_block}{content}{tool_calls}<|im_end|>",
+        generation_prompt="<|im_assistant|>assistant<|im_middle|>{think_prefill}",
+        stop_words=["<|im_end|>"],
+        system_policy=SystemPolicy(
+            system_message_anywhere=True,
+            use_system=True,
+            use_system_without_system_message=True,
+        ),
+        reasoning=reasoning,
+        aliases=Aliases(arguments={"thinking": ("enable_thinking", {True: True, False: False})}),
+        arguments=[Argument("tools_ts_str", type=str)],
+        tool_policy=ToolPolicy(formatter=TypeScriptFormatter(), text_from="tools_ts_str"),
+        tool_call_policy=KIMI_K2_TOOL_CALLS,
+        tool_result_policy=KIMI_K2_TOOL_RESULTS,
+    )
+
+
+register_template(
+    _kimi_k25(
+        "kimi-k2.5",
+        ReasoningPolicy(
+            think_block="<think>{reasoning_content}</think>",
+            off="<think></think>",
+            history=Drop(leaves="<think></think>", through_last_answer=True),
+        ),
     )
 )
 
