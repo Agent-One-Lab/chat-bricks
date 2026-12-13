@@ -956,7 +956,7 @@ register_template(
 # TypeScript-style declaration the tokenizer builds (tools_ts_str), which the
 # generated template reads as the official one does; thinking=False writes an
 # empty think block everywhere, including the generation prompt.
-def _kimi_k25(name, reasoning, reasoning_fields=None):
+def _kimi_k25(name, reasoning, reasoning_fields=None, thinking_switch=True):
     return Template(
         name=name,
         system_template="{tools}<|im_system|>system<|im_middle|>{system_message}<|im_end|>",
@@ -973,7 +973,7 @@ def _kimi_k25(name, reasoning, reasoning_fields=None):
         ),
         reasoning=reasoning,
         aliases=Aliases(
-            arguments={"thinking": ("enable_thinking", {True: True, False: False})},
+            arguments={"thinking": ("enable_thinking", {True: True, False: False})} if thinking_switch else {},
             reasoning_fields=reasoning_fields,
         ),
         arguments=[Argument("tools_ts_str", type=str)],
@@ -1007,6 +1007,17 @@ register_template(
             preserve_overrides_off=True,
         ),
         reasoning_fields=("reasoning", "reasoning_content"),
+    )
+)
+
+# moonshotai/Kimi-K2.7-Code: always thinks and keeps every turn's reasoning;
+# no switches (its tokenizer does not pass thinking or preserve_thinking on).
+register_template(
+    _kimi_k25(
+        "kimi-k2.7-code",
+        ReasoningPolicy(think_block="<think>{reasoning_content}</think>", history=Keep()),
+        reasoning_fields=("reasoning", "reasoning_content"),
+        thinking_switch=False,
     )
 )
 

@@ -38,11 +38,12 @@ MODELS = {
     "k2-thinking": "kimi-k2-thinking",
     "k2.5": "kimi-k2.5",
     "k2.6": "kimi-k2.6",
+    "k2.7-code": "kimi-k2.7-code",
 }
 # Shared arguments a model accepts although its official template ignores them
 SHARED_ONLY = {"k2-thinking": {"preserve_thinking"}, "k2.5": {"preserve_thinking"}}
 # Models whose tokenizer builds tools_ts_str
-TYPESCRIPT_TOOLS = {"k2.5", "k2.6"}
+TYPESCRIPT_TOOLS = {"k2.5", "k2.6", "k2.7-code"}
 # Cases the builtins refuse, with the error they raise
 REFUSED = {"media": ConversationError, "tools_on_system_message": ConversationError}
 # Cases written differently on purpose
@@ -131,13 +132,8 @@ def test_generated_jinja_matches_chat(item, generated):
         )
 
     undeclared = _undeclared(model, case)
-    if undeclared:
-        declared = {k: v for k, v in case["kwargs"].items() if k not in undeclared}
-        assert jinja() == _ours(model, dict(case, kwargs=declared))
-        return
-    if SHARED_ONLY.get(model, set()) & set(case["kwargs"]):
-        assert jinja() == _ours(model, case)
-        return
+    # Without the undeclared arguments, which the generated template cannot see
+    case = dict(case, kwargs={k: v for k, v in case["kwargs"].items() if k not in undeclared})
     try:
         ours = _ours(model, case)
     except (ConversationError, TemplateArgumentError):

@@ -43,6 +43,7 @@ ACCEPTING = {
     "kimi-k2-thinking": "moonshotai/Kimi-K2-Thinking",
     "kimi-k2.5": "moonshotai/Kimi-K2.5",
     "kimi-k2.6": "moonshotai/Kimi-K2.6",
+    "kimi-k2.7-code": "moonshotai/Kimi-K2.7-Code",
     "k2-horizon": None,
     "deepseek-v4.1": None,
 }
