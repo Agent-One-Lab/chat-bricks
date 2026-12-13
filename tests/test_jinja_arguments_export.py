@@ -66,6 +66,7 @@ CONVERSATIONS = {
     "recorded level": ([user("Hi"), assistant("Hello", "Greet.", reasoning_effort="low"), user("Why?")], None),
     "unknown recorded level": ([user("Hi"), assistant("Hello", "Greet.", reasoning_effort="max"), user("Why?")], None),
     "no reasoning": ([user("Hi"), assistant("Hello"), user("Why?")], None),
+    "no reasoning and a recorded level": ([user("Hi"), assistant("Hello", reasoning_effort="low"), user("Why?")], None),
     "tool calls": (
         [
             user("Weather?"),
@@ -157,6 +158,29 @@ TOYS = {
             off="<off/>",
             history=Drop(leaves="<dropped/>"),
             effort=Effort(levels=["high", "low"], default="high", tag={"high": "think", "low": "think_fast"}),
+        ),
+        aliases=Aliases(message_effort={"think": "high", "think_fast": "low"}),
+    ),
+    "levels only in native fields": toy(
+        reasoning=ReasoningPolicy(
+            think_block="<{think_tag}>{reasoning_content}</{think_tag}>",
+            off="<off/>",
+            history=Drop(leaves="<dropped/>"),
+            effort=Effort(
+                levels=["high", "low"], default="high", tag={"high": "think", "low": "think_fast"}, message_field=False
+            ),
+        ),
+        aliases=Aliases(message_effort={"think": "high", "think_fast": "low"}),
+    ),
+    "levels only in native fields, strict": toy(
+        reasoning=ReasoningPolicy(
+            think_block="<{think_tag}>{reasoning_content}</{think_tag}>",
+            off=None,
+            history=Keep(),
+            require_reasoning=True,
+            effort=Effort(
+                levels=["high", "low"], default="high", tag={"high": "think", "low": "think_fast"}, message_field=False
+            ),
         ),
         aliases=Aliases(message_effort={"think": "high", "think_fast": "low"}),
     ),

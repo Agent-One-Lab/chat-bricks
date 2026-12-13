@@ -68,10 +68,10 @@ def test_mask_trains_reasoning_calls_and_answers_only():
 
 def test_trained_turn_starts_where_the_generation_prompt_ends():
     """A turn recorded at a level is trained right after that level's prefill."""
-    for level in ("high", "medium", "low"):
+    for level, field in (("high", "think"), ("medium", "think_fast"), ("low", "think_faster")):
         messages = [
             {"role": "user", "content": "Q"},
-            {"role": "assistant", "reasoning_content": "R", "reasoning_effort": level, "content": "A"},
+            {"role": "assistant", field: "R", "content": "A"},
         ]
         chat = Chat("k2-horizon", messages)
         _, elements, mask_flags, _ = chat.template.render(messages=chat.messages)

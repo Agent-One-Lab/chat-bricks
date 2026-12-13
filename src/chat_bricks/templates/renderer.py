@@ -854,12 +854,11 @@ class Renderer:
         Without any field, reasoning written inline in the content is taken out
         of it when the policy names ``inline_tags``.
         """
-        level = message.get("reasoning_effort")
         content = self._content_text(message.get("content"))
+        aliases = self.template.aliases
         for field in ("reasoning_content", "reasoning"):
             if isinstance(message.get(field), str):
-                return message[field], level, content
-        aliases = self.template.aliases
+                return message[field], self._recorded_level(message, aliases), content
         if aliases is not None:
             for field, field_level in aliases.message_effort.items():
                 if isinstance(message.get(field), str):
@@ -871,7 +870,21 @@ class Renderer:
                 f"Assistant message has no reasoning: provide one of {fields} as a string "
                 f"(an empty string is allowed), or render with strict=False."
             )
-        return inline or "", level, content
+        return inline or "", self._recorded_level(message, aliases), content
+
+    def _recorded_level(self, message: Dict, aliases) -> object:
+        """The level a turn records in its ``reasoning_effort`` field, for a turn
+        whose reasoning is not in a native field. A template whose effort sets
+        ``message_field=False`` does not read the field: it refuses it, or with
+        ``strict=False`` ignores it."""
+        level = message.get("reasoning_effort")
+        effort = self.template.reasoning.effort
+        if level is None or effort is None or effort.message_field:
+            return level
+        if self._strict():
+            native_fields = list(aliases.message_effort) if aliases is not None else []
+            raise ConversationError(effort.message_field_refusal(self.template.name, native_fields))
+        return None
 
     def _assistant_head(self) -> str:
         """The assistant brick's text before ``{think_block}`` (the role header)."""

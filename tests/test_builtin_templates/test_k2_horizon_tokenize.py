@@ -52,23 +52,25 @@ def _trained_spans(row):
 def test_trained_spans_start_after_each_turns_own_tag(tok):
     messages = [
         {"role": "user", "content": "one"},
-        {"role": "assistant", "reasoning_content": "deep", "reasoning_effort": "high", "content": "A1"},
+        {"role": "assistant", "think": "deep", "content": "A1"},
         {"role": "user", "content": "two"},
-        {"role": "assistant", "reasoning_content": "quick", "reasoning_effort": "low", "content": "A2"},
+        {"role": "assistant", "think_faster": "quick", "content": "A2"},
     ]
     spans = [tok.decode(span) for span in _trained_spans(_tok(messages, tok))]
     assert spans == ["deep</ifm|think>A1" + END, "quick</ifm|think_faster>A2" + END]
 
 
-@pytest.mark.parametrize("level,tag", [("high", "ifm|think"), ("medium", "ifm|think_fast"), ("low", "ifm|think_faster")])
-def test_spliced_ids_continue_the_generation_prompt(tok, level, tag):
+@pytest.mark.parametrize(
+    "level,field,tag",
+    [("high", "think", "ifm|think"), ("medium", "think_fast", "ifm|think_fast"), ("low", "think_faster", "ifm|think_faster")],
+)
+def test_spliced_ids_continue_the_generation_prompt(tok, level, field, tag):
     sampled = tok.encode(f"THOUGHT</{tag}>Answer.", add_special_tokens=False) + [
         tok.convert_tokens_to_ids(END)
     ]
     messages = [
         {"role": "user", "content": "one"},
-        {"role": "assistant", "reasoning_content": "THOUGHT", "content": "Answer.",
-         "reasoning_effort": level, "token_ids": sampled},
+        {"role": "assistant", field: "THOUGHT", "content": "Answer.", "token_ids": sampled},
     ]
     prompt = _tok(messages[:1], tok, add_generation_prompt=True, reasoning_effort=level)["input_ids"]
     full = _tok(messages, tok)

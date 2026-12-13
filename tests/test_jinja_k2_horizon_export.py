@@ -10,9 +10,9 @@ Known differences:
   tool result as JSON; the renderer and the generated Jinja refuse both;
 * with strict=False the renderer parses tool-call arguments given as a JSON
   string; the generated Jinja refuses them for the xml and xml_typed formats;
-* the renderer writes an earlier assistant turn's think tag from its recorded
-  ``reasoning_effort`` (low gives ``think_faster``); the official template ignores
-  that field and writes ``think``. The generated Jinja follows the renderer.
+* the official template ignores a ``reasoning_effort`` recorded beside an earlier
+  turn's ``reasoning_content`` and writes that turn at high; the renderer and the
+  generated Jinja refuse it, and with strict=False ignore it too.
 """
 
 import copy
@@ -136,8 +136,8 @@ def _ours(messages, tools, kwargs, add_generation_prompt):
     )
 
 
-# Conversations where the renderer and the official template differ
-RENDERER_ONLY = {"recorded level"}
+# Refused under strict, where the official template renders (see the module docstring)
+REFUSED_UNDER_STRICT = {"recorded level"}
 
 
 @pytest.mark.parametrize("setting", SETTINGS)
@@ -148,10 +148,13 @@ def test_generated_jinja_matches_renderer_and_official(conversation, setting):
     add_generation_prompt = messages[-1]["role"] != "assistant"
     ours = _outcome(lambda: _ours(messages, tools, kwargs, add_generation_prompt))
     assert _outcome(lambda: _jinja(GENERATED, messages, tools, kwargs, add_generation_prompt)) == ours
-    # strict is not an argument of the official template, which also ignores a
-    # recorded reasoning_effort (see the module docstring)
-    if setting != "not strict" and conversation not in RENDERER_ONLY:
-        assert _outcome(lambda: _jinja(TEMPLATE.chat_template, messages, tools, kwargs, add_generation_prompt)) == ours
+    official = _outcome(lambda: _jinja(TEMPLATE.chat_template, messages, tools, kwargs, add_generation_prompt))
+    if conversation in REFUSED_UNDER_STRICT:
+        assert setting == "not strict" or ours == "refused"
+        lenient = {**kwargs, "strict": False}
+        assert _outcome(lambda: _ours(messages, tools, lenient, add_generation_prompt)) == official
+    elif setting != "not strict":  # strict is not an argument of the official template
+        assert official == ours
 
 
 def test_jinja_export_is_still_the_official_template():

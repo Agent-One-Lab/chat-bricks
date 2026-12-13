@@ -84,6 +84,11 @@ class Effort:
         needs_thinking: ``text`` only applies while thinking is on.
         message_default: The level assumed for a past turn that records none.
             Defaults to ``default``.
+        message_field: Whether a past turn may record its level in a
+            ``reasoning_effort`` field. ``False``: only the native fields
+            (``Aliases.message_effort``) record a level; a turn whose reasoning
+            comes from elsewhere and that has a ``reasoning_effort`` is refused,
+            or with ``strict=False`` written at ``message_default``.
     """
 
     levels: Sequence
@@ -92,6 +97,7 @@ class Effort:
     tag: Optional[Dict[Any, str]] = None
     needs_thinking: bool = False
     message_default: Any = _UNSET
+    message_field: bool = True
 
     def __post_init__(self):
         self.levels = list(self.levels)
@@ -115,6 +121,16 @@ class Effort:
                 raise TemplateArgumentError(
                     f"Effort tag is missing for level(s) {missing!r}."
                 )
+
+    def message_field_refusal(self, template_name: str, native_fields) -> str:
+        """The error for a turn recording its level in ``reasoning_effort`` when
+        ``message_field`` is False."""
+        return (
+            f"Template '{template_name}' does not read a message's reasoning_effort: "
+            f"put the reasoning under {', '.join(native_fields)} to record its level, or "
+            f"render with strict=False to ignore the field (the turn is then written at "
+            f"{self.message_default!r})."
+        )
 
 
 @dataclasses.dataclass

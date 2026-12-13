@@ -1427,10 +1427,13 @@ class JinjaGenerator:
                 "{{ raise_exception('Message records reasoning_effort=' ~ (m['reasoning_effort'] | string) ~ "
                 f"{message!r}) }}}}{{% endif %}}"
             )
-        if levels:
+        if levels and effort.message_field:
             # The level the message records: its reasoning_effort, or the level
             # of the native field its reasoning comes from (Renderer._raw_message_parts)
             lines.append("{% set _a.level = m['reasoning_effort'] if m['reasoning_effort'] is defined else none %}")
+        elif levels:
+            # Only a native field records a level (Effort.message_field)
+            lines.append("{% set _a.level = none %}")
         lines += [
             "{% if m['reasoning_content'] is string %}{% set _a.reasoning = m['reasoning_content'] %}",
             "{% elif m['reasoning'] is string %}{% set _a.reasoning = m['reasoning'] %}",
@@ -1456,6 +1459,16 @@ class JinjaGenerator:
             strict = "_arg_strict" if self._strict else "true"
             lines.append(f"{{% elif {strict} %}}{{{{ raise_exception({message!r}) }}}}")
         lines.append("{% endif %}")
+        if levels and not effort.message_field:
+            # Renderer._recorded_level: a reasoning_effort beside reasoning that is
+            # not in a native field (the level is still none) is refused under strict
+            message = effort.message_field_refusal(self.template.name, list(message_effort))
+            strict = "_arg_strict" if self._strict else "true"
+            lines.append(
+                "{% if _a.level is none and m['reasoning_effort'] is defined "
+                f"and m['reasoning_effort'] is not none and {strict} %}}"
+                f"{{{{ raise_exception({message!r}) }}}}{{% endif %}}"
+            )
         if levels:
             # ReasoningPolicy.message_level
             message = f", which is not one of the levels {effort.levels!r}."

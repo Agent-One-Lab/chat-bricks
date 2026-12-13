@@ -1067,6 +1067,9 @@ register_template(
                     "medium": "ifm|think_fast",
                     "low": "ifm|think_faster",
                 },
+                # The official template takes a turn's level only from the field
+                # its reasoning is in (think, think_fast, think_faster)
+                message_field=False,
             ),
         ),
         aliases=Aliases(
