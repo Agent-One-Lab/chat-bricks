@@ -184,6 +184,13 @@ TOYS = {
         ),
         aliases=Aliases(message_effort={"think": "high", "think_fast": "low"}),
     ),
+    "drop through the last answer": toy(
+        reasoning=ReasoningPolicy(
+            think_block="<think>{reasoning_content}</think>",
+            off="<think></think>",
+            history=Drop(leaves="<think></think>", through_last_answer=True),
+        )
+    ),
     "keep": toy(reasoning=ReasoningPolicy(think_block="<think>{reasoning_content}</think>", off=None, history=Keep())),
     "require reasoning": toy(
         reasoning=ReasoningPolicy(

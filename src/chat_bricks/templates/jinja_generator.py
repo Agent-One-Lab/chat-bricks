@@ -1357,12 +1357,20 @@ class JinjaGenerator:
         history = reasoning.history
         roles = list(history.boundary_roles) if isinstance(history, Drop) else ["user"]
         source = "_w.items" if self._work else "messages"
-        test = "== 'user'" if roles == ["user"] else f"in {roles!r}"
-        lines += [
-            "{% set _r = namespace(boundary=-1) %}",
-            f"{{% for _m in {source} %}}{{% if _m['role'] {test} %}}"
-            "{% set _r.boundary = loop.index0 %}{% endif %}{% endfor %}",
-        ]
+        if isinstance(history, Drop) and history.through_last_answer:
+            # The turn after the last assistant message without tool calls
+            lines += [
+                "{% set _r = namespace(boundary=-1) %}",
+                f"{{% for _m in {source} %}}{{% if _m['role'] == 'assistant' and not _m.get('tool_calls') %}}"
+                "{% set _r.boundary = loop.index0 + 1 %}{% endif %}{% endfor %}",
+            ]
+        else:
+            test = "== 'user'" if roles == ["user"] else f"in {roles!r}"
+            lines += [
+                "{% set _r = namespace(boundary=-1) %}",
+                f"{{% for _m in {source} %}}{{% if _m['role'] {test} %}}"
+                "{% set _r.boundary = loop.index0 %}{% endif %}{% endfor %}",
+            ]
         # ReasoningPolicy.drops_history
         drop = "not _preserve_thinking"
         if reasoning.past_thinking_from == "argument":

@@ -849,6 +849,13 @@ class Renderer:
         reasoning = self.template.reasoning
         if reasoning is None or not isinstance(reasoning.history, Drop):
             return -1
+        if reasoning.history.through_last_answer:
+            # Drop.through_last_answer: the turn after the last plain answer
+            for idx in range(len(work_messages) - 1, -1, -1):
+                message = work_messages[idx]
+                if message.get("role") == "assistant" and not message.get("tool_calls"):
+                    return idx + 1
+            return -1
         for idx in range(len(work_messages) - 1, -1, -1):
             if work_messages[idx].get("role") in reasoning.history.boundary_roles:
                 return idx

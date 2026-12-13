@@ -62,12 +62,21 @@ class Drop:
         also_drop_roles: Roles whose messages are removed entirely when they
             come before that boundary (DeepSeek-V4 drops earlier ``developer``
             messages along with the reasoning).
+        through_last_answer: Drop instead from every turn up to and including
+            the last assistant message without tool calls (Kimi): the turns of
+            the current tool loop keep their reasoning, the final answer of a
+            finished exchange does not. Replaces ``boundary_roles``.
     """
 
     leaves: str = ""
     unless_tools: bool = False
     boundary_roles: Tuple[str, ...] = ("user",)
     also_drop_roles: Tuple[str, ...] = ()
+    through_last_answer: bool = False
+
+    def __post_init__(self):
+        if self.through_last_answer and tuple(self.boundary_roles) != ("user",):
+            raise TemplateArgumentError("Drop.through_last_answer replaces boundary_roles; leave them unset.")
 
 
 @dataclasses.dataclass
