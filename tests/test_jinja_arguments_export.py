@@ -81,6 +81,22 @@ CONVERSATIONS = {
         [user("Weather?"), assistant("", "Look up.", [call('{"city": "Paris"}')]), tool("Sun"), user("Thanks")],
         TOOLS,
     ),
+    "missing and null call ids": (
+        [
+            user("Weather?"),
+            assistant(
+                "",
+                "Look up.",
+                [
+                    {"type": "function", "function": {"name": "get_weather", "arguments": {}, "id": "inner"}},
+                    {"id": None, "type": "function", "function": {"name": "get_weather", "arguments": {}}},
+                ],
+            ),
+            tool("Sun", "inner"),
+            user("Thanks"),
+        ],
+        TOOLS,
+    ),
     "null arguments": (
         [user("Weather?"), assistant("", "Look up.", [call(None)]), tool("Sun"), user("Thanks")],
         TOOLS,
@@ -218,6 +234,9 @@ TOYS = {
                 "json": ToolCallPolicy(tool_call="<call {name}>{arguments}</call>", require_object_arguments=True),
             },
         ),
+    ),
+    "calls by id only": toy(
+        tool_call_policy=ToolCallPolicy(tool_call="<call {id}>{arguments}</call>", arguments=JsonObject())
     ),
     "results with call ids": toy(
         tool_result_policy=ToolResultPolicy(tool_result="<tool>## Return of {tool_call_id}\n{content}</tool>", merge=False)

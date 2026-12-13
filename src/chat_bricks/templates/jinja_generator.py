@@ -1089,7 +1089,7 @@ class JinjaGenerator:
                 raise self._unsupported(f"the tool-call policy {type(policy).__name__}")
             if "{tools}" in (policy.instructions or ""):
                 raise self._unsupported("call instructions with a {tools} placeholder")
-            self._fields(policy.tool_call, {"name", "arguments"}, "tool_call")
+            self._fields(policy.tool_call, {"name", "arguments", "id"}, "tool_call")
             self._fields(policy.tool_calls, {"tool_call"}, "tool_calls")
             arguments = policy.arguments
             if isinstance(arguments, JsonObject):
@@ -1631,7 +1631,9 @@ class JinjaGenerator:
                 "{% endfor %}",
                 f"{{% set _args_text = _p.items | join({arguments.separator!r}) %}}",
             ]
-        call = self._fill_expr(policy.tool_call, {"name": "_f['name']", "arguments": "_args_text"})
+        # ToolCallPolicy._normalize: the call's id, else its function's, else empty
+        call_id = "((_tc['id'] if 'id' in _tc else _f.get('id', '')) or '')"
+        call = self._fill_expr(policy.tool_call, {"name": "_f['name']", "arguments": "_args_text", "id": call_id})
         block = self._fill_expr(
             policy.tool_calls, {"tool_call": f"_c.items | join({policy.separator!r})"}
         )

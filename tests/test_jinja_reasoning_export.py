@@ -365,7 +365,7 @@ def test_bad_effort_levels_are_refused(name, kwargs, messages):
             "reasoning": _reasoning(effort=Effort(levels=["a"], default="a", text={"a": "A"})),
             "tools_template": "<tools>{effort_text}{tools}</tools>",
         },
-        {"tool_call_policy": ToolCallPolicy(tool_call="<call {id} {name}>{arguments}</call>")},
+        {"tool_call_policy": ToolCallPolicy(tool_call="<call {index} {name}>{arguments}</call>")},
         {"tool_call_policy": ToolCallPolicy(tool_call="{name}", arguments=JsonObject(raw_strings=False))},
         {"aliases": Aliases(arguments={"mode": ("tool_call_format", {"a": "b"})})},
     ],
