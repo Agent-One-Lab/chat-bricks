@@ -867,7 +867,13 @@ class JinjaGenerator:
 
     def _jinja_tool_message(self, also_drop: List[str]) -> List[str]:
         """The tool branch, and the end of the loop."""
-        end = ["{% endif %}"] * (2 if also_drop else 1) + ["{% endif %}", "{% endfor %}"]
+        end = [
+            # A role the template does not define (Renderer._detect_role)
+            "{% else %}{{ raise_exception('Invalid role: ' ~ (m['role'] | string)) }}",
+            *["{% endif %}"] * (2 if also_drop else 1),
+            "{% endif %}",
+            "{% endfor %}",
+        ]
         source = "_w.items" if self._work else "messages"
         if self.template.tool_result_policy is not None:
             # Already written by the tool-result policy.

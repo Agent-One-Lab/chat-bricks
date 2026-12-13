@@ -372,11 +372,6 @@ def test_toy_generated_jinja_matches_renderer(name, conversation, setting):
     template = TOYS[name]
     messages, tools = TOY_CONVERSATIONS[conversation]
     kwargs = TOY_SETTINGS[setting]
-    roles = {"system", "user", "assistant", "tool", *(template.extra_roles or {})}
-    if any(message["role"] not in roles for message in messages):
-        # The renderer refuses a role the template does not define; the
-        # generated Jinja skips it (as for every template).
-        pytest.skip("a role the template does not define")
     ours = _outcome(lambda: _ours(template, messages, tools, kwargs))
     assert _outcome(lambda: _jinja(_generated(template), messages, tools, kwargs)) == ours
 
