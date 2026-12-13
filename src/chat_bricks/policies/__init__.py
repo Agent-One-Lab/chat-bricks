@@ -15,6 +15,7 @@ from .tool_policy import (DeepSeekV4ToolCallContentProcessor,
                           JsonMinifiedFormatter, JsonQwenFormatter,
                           KimiK2ToolCallContentProcessor, ToolContentProcessor,
                           ToolFormatter, ToolMainContentProcessor, ToolPolicy)
+from .typescript_tools import TypeScriptFormatter
 
 __all__ = [
     "Json",
@@ -51,5 +52,6 @@ __all__ = [
     "KimiK2ToolCallContentProcessor",
     "ToolContentProcessor",
     "ToolFormatter",
+    "TypeScriptFormatter",
     "ToolMainContentProcessor",
 ]

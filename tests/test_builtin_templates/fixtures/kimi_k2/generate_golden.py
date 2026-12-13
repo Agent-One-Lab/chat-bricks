@@ -151,6 +151,54 @@ UNMATCHED_RESULT = [
 ]
 
 
+# Tool schemas covering every branch of the K2.5+ TypeScript-style encoder
+# (tool_declaration_ts.py); earlier models write them as JSON.
+def schema_tool(name, params=None, description=None):
+    function = {"name": name}
+    if description is not None:
+        function["description"] = description
+    if params is not None:
+        function["parameters"] = params
+    return {"type": "function", "function": function}
+
+
+OBJ = lambda props, req=None, **kw: dict({"type": "object", "properties": props}, **({"required": req} if req else {}), **kw)
+SCHEMAS = {
+ "scalars": [schema_tool("s", OBJ({"a": {"type": "string", "description": "line1\n\nline3", "maxLength": 5, "minLength": 1, "pattern": "^x"},
+                         "b": {"type": "integer", "minimum": 0, "maximum": 9}, "c": {"type": "number"}, "d": {"type": "boolean"},
+                         "e": {"type": "null"}, "z": {}}, ["b", "a"]), "Multi\nline description")],
+ "defaults": [schema_tool("d", OBJ({"s": {"type": "string", "default": "héllo"}, "i": {"type": "integer", "default": 3},
+                          "f": {"type": "number", "default": 1.5}, "b": {"type": "boolean", "default": False},
+                          "l": {"type": "array", "default": [1, "a"]}, "o": {"type": "object", "default": {"k": None}}}))],
+ "nested": [schema_tool("n", OBJ({"o": OBJ({"x": {"type": "string", "description": "inner"}, "y": OBJ({"deep": {"type": "integer"}}, ["deep"])}, ["x"], description="outer obj"),
+                        "empty": {"type": "object"}, "emptyprops": OBJ({})}, ["o"]))],
+ "arrays": [schema_tool("a", OBJ({"plain": {"type": "array", "items": {"type": "string"}}, "noitems": {"type": "array"},
+                        "described": {"type": "array", "items": {"type": "integer", "description": "an id", "minimum": 1}, "minItems": 1, "maxItems": 3},
+                        "objs": {"type": "array", "items": OBJ({"k": {"type": "string"}}, ["k"], description="item")},
+                        "nested": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}}}))],
+ "enums": [schema_tool("e", OBJ({"s": {"type": "string", "enum": ["a", "b"]}, "mixed": {"enum": ["x", 1, 2.5, True, None]},
+                       "nullable": {"type": ["string", "null"], "enum": ["a", None]}, "single": {"type": ["integer"], "enum": [1, 2]},
+                       "described": {"enum": [1], "description": "only one"}}))],
+ "unions": [schema_tool("u", OBJ({"any": {"anyOf": [{"type": "string"}, {"type": "integer", "description": "num"}, OBJ({"q": {"type": "string"}})]},
+                        "list": {"type": ["string", "integer", "boolean", "null", "object", "array", "number"]}}))],
+ "refs": [schema_tool("r", dict(OBJ({"p": {"$ref": "#/$defs/Point"}, "ps": {"type": "array", "items": {"$ref": "#/$defs/Point"}}}, ["p"]),
+                       **{"$defs": {"Point": OBJ({"x": {"type": "number"}, "y": {"type": "number"}}, ["x", "y"], description="A point"),
+                                    "Color": {"type": "string", "enum": ["red", "blue"]}}}), "uses refs")],
+ "self_ref": [schema_tool("tree", OBJ({"value": {"type": "integer"}, "children": {"type": "array", "items": {"$ref": "#"}}}, ["value"]), "A tree")],
+ "self_ref_empty": [schema_tool("loop", OBJ({"me": {"$ref": "#"}}))],
+ "additional": [schema_tool("ad", OBJ({"a": {"type": "string"}}, additionalProperties=True)), schema_tool("ad2", OBJ({}, additionalProperties=False)),
+                schema_tool("ad3", {"type": "object", "additionalProperties": {"type": "integer", "description": "count"}}),
+                schema_tool("ad4", OBJ({"m": {"type": "object", "additionalProperties": {"type": "string"}}}))],
+ "booleans": [schema_tool("b", OBJ({"t": True, "f": False}))],
+ "no_params": [schema_tool("p"), schema_tool("q", None, "described"), schema_tool("r", {})],
+ "mixed_tools": [{"type": "_plugin", "_plugin": {"name": "x"}}, schema_tool("ok", OBJ({"a": {"type": "string"}}))],
+ "only_plugins": [{"type": "_plugin", "_plugin": {"name": "x"}}],
+ "empty_function": [{"type": "function", "function": {}}, schema_tool("ok")],
+ "unicode": [schema_tool("翻译", OBJ({"文本": {"type": "string", "description": "要翻译的文本 — «texte»"}}, ["文本"]), "Traduire — 翻译")],
+ "key_order": [{"function": {"parameters": {"required": ["b"], "properties": {"b": {"type": "string"}, "a": {"type": "string"}}, "type": "object"}, "description": "order", "name": "ko"}, "type": "function"}],
+}
+
+
 def cases():
     out = []
 
@@ -179,6 +227,8 @@ def cases():
     add("tools_on_system_message", [dict(SYSTEM, tools=TOOLS)] + BASIC[:1], add_generation_prompt=True)
     add("names", NAMES, tools=TOOLS)
     add("unmatched_result_non_ascii", UNMATCHED_RESULT, tools=[TRANSLATE], add_generation_prompt=True)
+    for name, tools in SCHEMAS.items():
+        add(f"tool_schema_{name}", [{"role": "user", "content": "Hi"}], tools=tools, add_generation_prompt=True)
     return out
 
 
