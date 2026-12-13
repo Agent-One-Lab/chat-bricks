@@ -1153,7 +1153,9 @@ register_template(
             ),
         ),
         aliases=Aliases(
-            message_effort={"think": "high", "think_fast": "medium", "think_faster": "low"}
+            message_effort={"think": "high", "think_fast": "medium", "think_faster": "low"},
+            # The official template's order: native fields first
+            reasoning_fields=("think", "think_fast", "think_faster", "reasoning_content", "reasoning"),
         ),
         system_policy=SystemPolicy(
             separator="\n\n", empty_system_message="block_only", system_message_anywhere=True

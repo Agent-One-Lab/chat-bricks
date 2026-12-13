@@ -188,6 +188,19 @@ MID_SYSTEM = [
 ]
 
 
+# Turns with two reasoning fields: the official template reads think,
+# think_fast, think_faster, reasoning_content, reasoning, first string wins
+TWO_FIELDS = [
+    {"role": "user", "content": "one"},
+    {"role": "assistant", "think_fast": "quick", "reasoning_content": "canonical", "content": "A1"},
+    {"role": "user", "content": "two"},
+    {"role": "assistant", "think_faster": "fastest", "think": "deep", "content": "A2"},
+    {"role": "user", "content": "three"},
+    {"role": "assistant", "reasoning": "alias", "reasoning_content": "canonical", "content": "A3"},
+    {"role": "user", "content": "four"},
+]
+
+
 def cases():
     out = []
 
@@ -199,6 +212,7 @@ def cases():
         add("basic_system", [SYSTEM] + BASIC, add_generation_prompt=gen)
         add("user_only", BASIC[:1], add_generation_prompt=gen)
         add("effort_fields", EFFORT_FIELDS, add_generation_prompt=gen)
+        add("two_reasoning_fields", TWO_FIELDS, add_generation_prompt=gen)
         add("mid_system", MID_SYSTEM, add_generation_prompt=gen)
         add("tool_only_turn", TOOL_ONLY_TURN, tools=[NO_ARGS], add_generation_prompt=gen)
     for effort in EFFORTS:
