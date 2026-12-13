@@ -1104,6 +1104,8 @@ class JinjaGenerator:
             else:
                 raise self._unsupported(f"tool-call arguments {type(arguments).__name__}")
 
+        if template.tool_policy.message_tools == "instead":
+            raise self._unsupported("ToolPolicy(message_tools='instead')")
         result_policy = template.tool_result_policy
         if result_policy is not None:
             if not isinstance(result_policy, ToolResultPolicy):

@@ -361,6 +361,13 @@ class ToolPolicy:
     * ``"in_place"``: system messages, and extra roles whose template has
       ``{tools}``, may; their tools are written inside that message, wherever
       it is (DeepSeek-V4).
+    * ``"instead"``: system messages, wherever they are, may; such a message is
+      written as ``message_tools_template`` filled with its tools, and its
+      content and name are not written (Kimi K3's "New Tools Available").
+      These tools are not the conversation's.
+
+    ``message_tools_template``: the text for a message's tools with
+    ``message_tools="instead"``; contains ``{tools}``, the formatted list.
 
     ``text_from``: the name of a declared string argument whose value, when the
     caller passes one, is written instead of the formatted list of the
@@ -376,10 +383,15 @@ class ToolPolicy:
     )
     message_tools: Optional[str] = None
     text_from: Optional[str] = None
+    message_tools_template: Optional[str] = None
 
     def __post_init__(self):
-        if self.message_tools not in (None, "first", "in_place"):
-            raise ValueError("ToolPolicy.message_tools must be None, 'first' or 'in_place'.")
+        if self.message_tools not in (None, "first", "in_place", "instead"):
+            raise ValueError("ToolPolicy.message_tools must be None, 'first', 'in_place' or 'instead'.")
+        if (self.message_tools == "instead") != (self.message_tools_template is not None):
+            raise ValueError("ToolPolicy.message_tools_template is needed with message_tools='instead', and only then.")
+        if self.message_tools_template is not None and "{tools}" not in self.message_tools_template:
+            raise ValueError("ToolPolicy.message_tools_template must contain {tools}.")
 
     def format_tools(self, tools: List[Dict], formatter: ToolFormatter = None) -> str:
         """
@@ -409,6 +421,7 @@ def message_tools_refusal(template_name: str, mode: Optional[str], roles, index,
         None: "only from the tools argument",
         "first": "from the tools argument, or from a system message at the start of the conversation",
         "in_place": f"from the tools argument, or from messages of role {', '.join(roles)}",
+        "instead": "from the tools argument, or from system messages",
     }[mode]
     return (
         f"Template '{template_name}' reads tools {where}, but message {index} "

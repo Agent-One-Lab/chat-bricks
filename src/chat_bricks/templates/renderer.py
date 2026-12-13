@@ -11,6 +11,7 @@ from ..policies.global_policy import GlobalPolicy
 from ..policies.arguments import empty_reasoning_refusal, reasoning_fields, resolve_by
 from ..policies.reasoning_policy import DROPPED, OFF, SHOWN, Drop
 from ..policies.segments import Parts, strip_marks
+from ..policies.tool_call_policy import fill
 from ..policies.tool_policy import message_tools_refusal, message_tools_roles
 
 if TYPE_CHECKING:
@@ -375,6 +376,14 @@ class Renderer:
             return separator.join(self._content_text([item]) for item in content)
         return self._content_text(content)
 
+    def _message_tools_instead(self, message: Dict):
+        """``message_tools="instead"``: the text a system message carrying
+        tools is written as, or None when it carries none."""
+        policy = self.template.tool_policy
+        if policy.message_tools != "instead" or not message.get("tools"):
+            return None
+        return fill(policy.message_tools_template, tools=self._format_tools_raw(message["tools"]))
+
     def _message_tools_block(self, message: Dict):
         """The tool catalogue attached to one message (``message["tools"]``),
         rendered as the system-side block, or None."""
@@ -417,8 +426,9 @@ class Renderer:
 
         # Step 1 – decide tool placement & clone messages
         self._check_message_tools(messages)
+        replaced = self.template.tool_policy.message_tools == "instead"
         self._tools = tools or next(
-            (m["tools"] for m in messages if m.get("tools")), None
+            (m["tools"] for m in messages if m.get("tools") and not replaced), None
         )
         self._has_tools = bool(self._tools)
         if self._global_policy.trim_content:
@@ -466,6 +476,8 @@ class Renderer:
                 continue
             roles = message_tools_roles(self.template.extra_roles)
             if mode == "in_place" and role in roles:
+                continue
+            if mode == "instead" and role == "system":
                 continue
             raise ConversationError(message_tools_refusal(self.template.name, mode, roles, index, role))
 
@@ -589,6 +601,16 @@ class Renderer:
             # --------------------------------------------------------------
             # Handle system message insertion on the very first turn
             # --------------------------------------------------------------
+            if i == 0 and current_role == Role.SYSTEM and self._message_tools_instead(message) is not None:
+                # Written as its tools, after the default system message
+                if self.template.system_policy.use_system:
+                    elements.append(self._encode_system_message_default(tools=tools_block, skills=skills_str))
+                    roles.append(Role.SYSTEM)
+                    element_token_ids.append(None)
+                elements.append(self._message_tools_instead(message))
+                roles.append(Role.SYSTEM)
+                element_token_ids.append(None)
+                continue
             if i == 0 and current_role == Role.SYSTEM:
                 if self.template.system_policy.use_system:
                     # Tools attached to the system message itself stand in when
@@ -627,7 +649,8 @@ class Renderer:
                 continue
 
             if current_role == Role.SYSTEM:
-                elements.append(self._encode_later_system_message(i, message))
+                instead = self._message_tools_instead(message)
+                elements.append(instead if instead is not None else self._encode_later_system_message(i, message))
                 roles.append(Role.SYSTEM)
                 element_token_ids.append(None)
 
