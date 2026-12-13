@@ -1,24 +1,25 @@
-"""Regenerate ``golden_<model>.json``: what an official Kimi K2.x chat template renders.
+"""Regenerate ``golden_<model>.json``: what an official Kimi K2.x tokenizer renders.
 
 Usage::
 
-    python generate_golden.py <model> /path/to/chat_template.jinja
+    python generate_golden.py <model> <repo id or local path>
 
-``<model>`` names the output file (for example ``k2.6`` writes
-``golden_k2.6.json``). The official template (``moonshotai/Kimi-K2-*``,
-``chat_template.jinja``) is compiled exactly as ``tokenizer.apply_chat_template``
-compiles it and rendered over the cases below, with the tools sorted first as
-the model's tokenizer does. Each record keeps its inputs next
-to the output, so the tests need neither the template file nor network access.
-Keyword arguments a template does not read are passed anyway: a chat template
-ignores them, which the tests rely on to use one case list for every model.
+for example ``python generate_golden.py k2.6 moonshotai/Kimi-K2.6``. ``<model>``
+names the output file. The model's own tokenizer is loaded with
+``trust_remote_code=True`` (its ``tokenization_kimi.py``) and
+``apply_chat_template`` is called over the cases below, so the fixtures include
+what that code does before the template: it sorts the tools' keys, and from
+K2.5 on builds ``tools_ts_str`` from them. Each record keeps its inputs next to
+the output, so the tests need neither the model files nor network access.
+Keyword arguments a model does not read are passed anyway: they are ignored,
+which the tests rely on to use one case list for every model.
 """
 
+import copy
 import json
 import sys
 from pathlib import Path
 
-from transformers.utils.chat_template_utils import _compile_jinja_template
 
 
 def fn(name, description, parameters):
@@ -181,24 +182,17 @@ def cases():
     return out
 
 
-def deep_sort_dict(obj):
-    """What every Kimi K2 tokenizer's apply_chat_template does to the tools
-    before rendering (tokenization_kimi.py)."""
-    if isinstance(obj, dict):
-        return {k: deep_sort_dict(v) for k, v in sorted(obj.items())}
-    if isinstance(obj, list):
-        return [deep_sort_dict(item) for item in obj]
-    return obj
+def main(model, source):
+    from transformers import AutoTokenizer
 
-
-def main(model, template_path):
-    compiled = _compile_jinja_template(Path(template_path).read_text(encoding="utf-8"))
+    tokenizer = AutoTokenizer.from_pretrained(source, trust_remote_code=True)
     records = []
     for case in cases():
-        output = compiled.render(
-            messages=case["messages"],
-            tools=deep_sort_dict(case["tools"]),
+        output = tokenizer.apply_chat_template(
+            copy.deepcopy(case["messages"]),
+            tools=copy.deepcopy(case["tools"]),
             add_generation_prompt=case["add_generation_prompt"],
+            tokenize=False,
             **case["kwargs"],
         )
         records.append(dict(case, output=output))
