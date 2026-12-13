@@ -922,6 +922,36 @@ def _kimi_k2_instruct(name):
 register_template(_kimi_k2_instruct("kimi-k2-instruct"))
 register_template(_kimi_k2_instruct("kimi-k2-instruct-0905"))
 
+
+# moonshotai/Kimi-K2-Thinking: every assistant turn has a think block, empty up
+# to and including the last answer without tool calls; no prefill; the default
+# system turn is not followed by a newline.
+register_template(
+    Template(
+        name="kimi-k2-thinking",
+        system_template="{tools}<|im_system|>system<|im_middle|>{system_message}<|im_end|>",
+        tools_template="<|im_system|>tool_declare<|im_middle|>{tools}<|im_end|>",
+        system_message=KIMI_K2_SYSTEM,
+        user_template="<|im_user|>user<|im_middle|>{content}<|im_end|>",
+        assistant_template="<|im_assistant|>assistant<|im_middle|>{think_block}{content}{tool_calls}<|im_end|>",
+        generation_prompt="<|im_assistant|>assistant<|im_middle|>{think_prefill}",
+        stop_words=["<|im_end|>"],
+        system_policy=SystemPolicy(
+            system_message_anywhere=True,
+            use_system=True,
+            use_system_without_system_message=True,
+        ),
+        reasoning=ReasoningPolicy(
+            think_block="<think>{reasoning_content}</think>",
+            prefill="",
+            history=Drop(leaves="<think></think>", through_last_answer=True),
+        ),
+        tool_policy=ToolPolicy(formatter=JsonCompactFormatter(sort_keys=True, ensure_ascii=False)),
+        tool_call_policy=KIMI_K2_TOOL_CALLS,
+        tool_result_policy=KIMI_K2_TOOL_RESULTS,
+    )
+)
+
 # Skills-aware Qwen template demonstrating the new section-template pattern.
 # Matches Qwen 3.5's stock chat-template structure verbatim for the tools
 # section, plus an additional ``# Skills`` block in the same style.

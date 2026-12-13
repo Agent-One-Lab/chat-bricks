@@ -9,7 +9,9 @@ Known differences, each checked below:
 * refused: image and video parts, tools carried by a message (pass
   ``tools=...``), and template arguments the model does not declare (the
   official templates ignore them);
-* a message's ``name`` field is not written: the role label always is.
+* a message's ``name`` field is not written: the role label always is;
+* the shared reasoning arguments (``preserve_thinking``) work on models whose
+  official template has no such switch and ignores them.
 """
 
 import copy
@@ -26,7 +28,10 @@ FIXTURES = Path(__file__).parent / "fixtures" / "kimi_k2"
 MODELS = {
     "k2-instruct": "kimi-k2-instruct",
     "k2-instruct-0905": "kimi-k2-instruct-0905",
+    "k2-thinking": "kimi-k2-thinking",
 }
+# Shared arguments a model accepts although its official template ignores them
+SHARED_ONLY = {"k2-thinking": {"preserve_thinking"}}
 # Cases the builtins refuse, with the error they raise
 REFUSED = {"media": ConversationError, "tools_on_system_message": ConversationError}
 # Cases written differently on purpose
@@ -57,6 +62,10 @@ def _undeclared(model, case):
     return sorted(set(case["kwargs"]) - declared)
 
 
+def _default(model, name):
+    return {a.name: a.default for a in get_template(MODELS[model]).declared_arguments()}[name]
+
+
 def _ours(model, case, messages=None):
     chat = Chat(MODELS[model], copy.deepcopy(messages or case["messages"]), tools=case["tools"])
     return chat.prompt(add_generation_prompt=case["add_generation_prompt"], **case["kwargs"])
@@ -72,6 +81,12 @@ def test_chat_matches_official_template(item):
     elif case["name"] in REFUSED:
         with pytest.raises(REFUSED[case["name"]]):
             _ours(model, case)
+    elif SHARED_ONLY.get(model, set()) & set(case["kwargs"]):
+        without = {k: v for k, v in case["kwargs"].items() if k not in SHARED_ONLY[model]}
+        if any(case["kwargs"][k] != _default(model, k) for k in SHARED_ONLY[model] & set(case["kwargs"])):
+            assert _ours(model, case) != case["output"]
+        else:
+            assert _ours(model, dict(case, kwargs=without)) == _ours(model, case) == case["output"]
     elif case["name"] in NAME_IGNORED:
         nameless = [{k: v for k, v in m.items() if k != "name"} for m in case["messages"]]
         assert _ours(model, case) == _ours(model, case, nameless) != case["output"]
@@ -88,8 +103,8 @@ def generated():
 @pytest.mark.parametrize("item", CASES, ids=[_id(item) for item in CASES])
 def test_generated_jinja_matches_chat(item, generated):
     """The exported Jinja writes what Chat writes and refuses what it refuses;
-    arguments it does not declare it cannot see, so it ignores them as the
-    official template does."""
+    arguments the model does not declare it cannot see, so it renders as Chat
+    does without them (the official template ignores them too)."""
     model, case = item
 
     def jinja():
@@ -100,8 +115,13 @@ def test_generated_jinja_matches_chat(item, generated):
             **case["kwargs"],
         )
 
-    if _undeclared(model, case):
-        assert jinja() == case["output"]
+    undeclared = _undeclared(model, case)
+    if undeclared:
+        declared = {k: v for k, v in case["kwargs"].items() if k not in undeclared}
+        assert jinja() == _ours(model, dict(case, kwargs=declared))
+        return
+    if SHARED_ONLY.get(model, set()) & set(case["kwargs"]):
+        assert jinja() == _ours(model, case)
         return
     try:
         ours = _ours(model, case)

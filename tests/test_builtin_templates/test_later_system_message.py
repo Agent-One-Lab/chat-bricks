@@ -40,6 +40,7 @@ ACCEPTING = {
     "phi-4": "microsoft/Phi-4",
     "kimi-k2-instruct": "moonshotai/Kimi-K2-Instruct",
     "kimi-k2-instruct-0905": "moonshotai/Kimi-K2-Instruct-0905",
+    "kimi-k2-thinking": "moonshotai/Kimi-K2-Thinking",
     "k2-horizon": None,
     "deepseek-v4.1": None,
 }
