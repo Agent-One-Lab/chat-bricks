@@ -283,6 +283,8 @@ class ToolCallPolicy:
     # ``ConversationError`` instead of being parsed, and null arguments are not
     # read as "no arguments". Enforced unless rendered with ``strict=False``.
     require_object_arguments: bool = False
+    # The ``{index}`` of a turn's first call (Kimi K3 counts from 1).
+    index_start: int = 0
 
     def __post_init__(self):
         if "{tool_call}" not in self.tool_calls:
@@ -339,7 +341,7 @@ class ToolCallPolicy:
                         arguments, name=name, tools=tools, raw=raw, mark=mark
                     ),
                     id=mark(call_id or ""),
-                    index=index,
+                    index=index + self.index_start,
                 )
             )
         block = fill(self.tool_calls, tool_call=self.separator.join(rendered))
