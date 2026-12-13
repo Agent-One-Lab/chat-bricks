@@ -2,7 +2,7 @@ import dataclasses
 import json
 from abc import ABC, abstractmethod
 from typing import Dict  # Added for content processor typing
-from typing import Any, Callable, List, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 
 from ..constants import ToolPlacement
 from ._deprecation import _UNSET, renamed, renamed_property
@@ -323,6 +323,17 @@ class ToolPolicy:
     """
     Encapsulates every configuration decision about how *tools*
     appear in the prompt for a given template.
+
+    ``message_tools``: whether a message may carry its own ``tools`` field, as the
+    official format reads it. Tools passed for the whole conversation (the
+    ``tools`` argument) are always accepted.
+
+    * ``None``: no message may carry tools; a message that does is refused.
+    * ``"first"``: a system message at the start of the conversation may; its
+      tools stand in for the conversation's when none are passed (K2-Horizon).
+    * ``"in_place"``: system messages, and extra roles whose template has
+      ``{tools}``, may; their tools are written inside that message, wherever
+      it is (DeepSeek-V4).
     """
 
     placement: "ToolPlacement" = ToolPlacement.SYSTEM
@@ -331,6 +342,11 @@ class ToolPolicy:
     formatter: ToolFormatter = dataclasses.field(
         default_factory=lambda: JsonQwenFormatter()
     )
+    message_tools: Optional[str] = None
+
+    def __post_init__(self):
+        if self.message_tools not in (None, "first", "in_place"):
+            raise ValueError("ToolPolicy.message_tools must be None, 'first' or 'in_place'.")
 
     def format_tools(self, tools: List[Dict], formatter: ToolFormatter = None) -> str:
         """
@@ -345,6 +361,26 @@ class ToolPolicy:
         else:
             processed_tools = tools
         return (formatter or self.formatter).format(processed_tools)
+
+
+def message_tools_roles(extra_roles) -> Tuple[str, ...]:
+    """Roles whose messages may carry ``tools`` with ``message_tools="in_place"``:
+    system, and extra roles whose template has ``{tools}``."""
+    return ("system",) + tuple(role for role, text in (extra_roles or {}).items() if "{tools}" in text)
+
+
+def message_tools_refusal(template_name: str, mode: Optional[str], roles, index, role) -> str:
+    """The error for a message carrying ``tools`` where ``message_tools`` does not
+    allow it. ``roles``: the roles allowed with ``"in_place"``."""
+    where = {
+        None: "only from the tools argument",
+        "first": "from the tools argument, or from a system message at the start of the conversation",
+        "in_place": f"from the tools argument, or from messages of role {', '.join(roles)}",
+    }[mode]
+    return (
+        f"Template '{template_name}' reads tools {where}, but message {index} "
+        f"(role {role}) carries tools: pass them as tools=... instead."
+    )
 
 
 class KimiK2ToolCallContentProcessor(ToolContentProcessor):

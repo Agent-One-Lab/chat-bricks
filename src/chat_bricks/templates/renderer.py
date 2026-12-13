@@ -10,6 +10,7 @@ from ..errors import ConversationError
 from ..policies.global_policy import GlobalPolicy
 from ..policies.arguments import resolve_by
 from ..policies.reasoning_policy import DROPPED, OFF, SHOWN, Drop
+from ..policies.tool_policy import message_tools_refusal, message_tools_roles
 
 if TYPE_CHECKING:
     from .templates import HFTemplate, Template
@@ -347,6 +348,7 @@ class Renderer:
         """
 
         # Step 1 – decide tool placement & clone messages
+        self._check_message_tools(messages)
         self._tools = tools or next(
             (m["tools"] for m in messages if m.get("tools")), None
         )
@@ -380,6 +382,21 @@ class Renderer:
             elements, roles, element_token_ids
         )
         return prompt, elements, mask_flags, element_token_ids
+
+    def _check_message_tools(self, messages: List[Dict]) -> None:
+        """Refuse ``tools`` on a message where the official format does not read
+        them (``ToolPolicy.message_tools``)."""
+        mode = self.template.tool_policy.message_tools
+        for index, message in enumerate(messages):
+            if not message.get("tools"):
+                continue
+            role = message.get("role")
+            if mode == "first" and index == 0 and role == "system":
+                continue
+            roles = message_tools_roles(self.template.extra_roles)
+            if mode == "in_place" and role in roles:
+                continue
+            raise ConversationError(message_tools_refusal(self.template.name, mode, roles, index, role))
 
     def _insert_tools(self, messages: List[Dict], tools):
         """Clone *messages* and compute where (and how) the tool catalogue

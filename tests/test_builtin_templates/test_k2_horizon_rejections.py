@@ -35,6 +35,7 @@ SKIPPABLE = (ConversationError, TypeError, KeyError)
 KNOWN_DIFFERENCES = {
     "tool_content_dict": "official writes the dict as JSON",
     "role_unknown": "official leaves the message out and renders the rest",
+    "valid_tools_on_first_user_message": "official ignores tools on a user message; the builtin refuses them",
 }
 
 # Rejected by default, as the official template does; accepted with strict=False, written as shown.

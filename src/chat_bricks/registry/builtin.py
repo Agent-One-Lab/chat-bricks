@@ -788,6 +788,8 @@ register_template(
             placement=ToolPlacement.SYSTEM,
             content_processor=ToolMainContentProcessor(),
             formatter=JsonFormatter(ensure_ascii=False),
+            # Tools on a system or developer message are written in that message
+            message_tools="in_place",
         ),
     )
 )
@@ -862,6 +864,8 @@ register_template(
             placement=ToolPlacement.SYSTEM,
             content_processor=ToolMainContentProcessor(),
             formatter=JsonFormatter(ensure_ascii=False),
+            # Tools on a system or developer message are written in that message
+            message_tools="in_place",
         ),
         chat_template=DEEPSEEK_V4_1_CHAT_TEMPLATE,
     )
@@ -1080,6 +1084,8 @@ register_template(
         ),
         tool_policy=ToolPolicy(
             placement=ToolPlacement.SYSTEM,
+            # The official template reads a leading system message's tools
+            message_tools="first",
             formatter=By(
                 "tool_presentation_format",
                 {

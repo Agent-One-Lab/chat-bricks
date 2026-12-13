@@ -8,7 +8,7 @@ from ..policies.arguments import By
 from ..policies.reasoning_policy import REASONING_PLACEHOLDER, TAG_PLACEHOLDER, Drop, Keep
 from ..constants import ToolPlacement
 from ..policies.tool_call_policy import JsonObject, PerArgument, ToolCallPolicy, ToolResultPolicy
-from ..policies.tool_policy import ToolMainContentProcessor
+from ..policies.tool_policy import ToolMainContentProcessor, message_tools_refusal, message_tools_roles
 
 if TYPE_CHECKING:
     from .templates import Template
@@ -31,7 +31,8 @@ class JinjaGenerator:
         # Renderer._preprocess_messages does, and the loop runs over that list
         self._work = template.tool_result_policy is not None or self._user_separator is not None
         # Tools attached to a message are written with it (system, developer, ...)
-        self._message_tools = self._work or bool(template.extra_roles)
+        # Tools attached to a message are read (ToolPolicy.message_tools)
+        self._message_tools = template.tool_policy.message_tools is not None
         # Declared arguments other than the reasoning switches (strict,
         # tool_call_format, ...), read as ``_arg_<name>``
         reasoning_switches = {"enable_thinking", "preserve_thinking", "reasoning_effort"}
@@ -66,6 +67,9 @@ class JinjaGenerator:
             "{% if messages and not ('role' in messages[0] and 'content' in messages[0]) %}"
             "{{ raise_exception('Cannot find role label and content label in the data.') }}{% endif %}"
         )
+
+        # 1.07 Renderer._check_message_tools
+        parts.append(self._jinja_message_tools_check())
 
         # 1.1 Declared arguments (strict, tool_call_format, ...), which the
         #     message preparation may read
@@ -653,6 +657,24 @@ class JinjaGenerator:
         """Jinja that trims ``var`` when the template trims content."""
         return [f"{{% set {var} = {var} | trim %}}"] if self._trim else []
 
+    def _jinja_message_tools_check(self) -> str:
+        """Jinja that refuses ``tools`` on a message where ``ToolPolicy.message_tools``
+        does not allow them (Renderer._check_message_tools)."""
+        mode = self.template.tool_policy.message_tools
+        roles = message_tools_roles(self.template.extra_roles)
+        allowed = {
+            None: "false",
+            "first": "loop.first and m['role'] == 'system'",
+            "in_place": f"m['role'] in {list(roles)!r}",
+        }[mode]
+        head, rest = message_tools_refusal(self.template.name, mode, roles, "\x00", "\x01").split("\x00")
+        middle, tail = rest.split("\x01")
+        return (
+            f"{{% for m in messages %}}{{% if m['tools'] is defined and m['tools'] and not ({allowed}) %}}"
+            f"{{{{ raise_exception({head!r} ~ loop.index0 ~ {middle!r} ~ m['role'] ~ {tail!r}) }}}}"
+            "{% endif %}{% endfor %}"
+        )
+
     def _media_token_missing(self, item_type: str) -> bool:
         """Whether the template has no token for a media part of this type."""
         if item_type == "video":
@@ -927,7 +949,8 @@ class JinjaGenerator:
         and the tools attached to the message."""
         lines = []
         for role, brick in (self.template.extra_roles or {}).items():
-            exprs = {"content": "_flat(m['content'])", "tools": "_msg_tools(m.get('tools'))"}
+            tools = "_msg_tools(m.get('tools'))" if self._message_tools else "''"
+            exprs = {"content": "_flat(m['content'])", "tools": tools}
             lines += [f"{{% elif m['role'] == {role!r} %}}", f"{{{{ {self._format_expr(brick, exprs)} }}}}"]
         return lines
 

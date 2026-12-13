@@ -20,7 +20,7 @@ import pytest
 from transformers.utils.chat_template_utils import render_jinja_template
 
 from chat_bricks import (Chat, ConversationError, Drop, GlobalPolicy, PerArgument, ReasoningPolicy, SystemPolicy,
-                         Template, TemplateArgumentError, ToolCallPolicy, ToolResultPolicy, get_template)
+                         Template, TemplateArgumentError, ToolCallPolicy, ToolPolicy, ToolResultPolicy, get_template)
 from chat_bricks.templates.jinja_generator import JinjaGenerator
 
 FIXTURES = Path(__file__).parent / "test_builtin_templates" / "fixtures"
@@ -316,6 +316,8 @@ def toy(**overrides):
             merge=True,
         ),
         system_policy=SystemPolicy(system_message_anywhere=True),
+        # DeepSeek writes a system message's own tools in that message
+        tool_policy=ToolPolicy(message_tools="in_place"),
     )
     fields.update(overrides)
     return Template(**fields)
