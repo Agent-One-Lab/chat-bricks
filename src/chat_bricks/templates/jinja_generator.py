@@ -4,7 +4,7 @@ import re
 import string
 from typing import TYPE_CHECKING, Dict, List
 
-from ..policies.arguments import By, reasoning_fields
+from ..policies.arguments import By, empty_reasoning_refusal, reasoning_fields
 from ..policies.reasoning_policy import REASONING_PLACEHOLDER, TAG_PLACEHOLDER, Drop, Keep
 from ..constants import ToolPlacement
 from ..policies.tool_call_policy import JsonObject, PerArgument, ToolCallPolicy, ToolResultPolicy
@@ -1481,10 +1481,21 @@ class JinjaGenerator:
         # The first field holding a string (Aliases.reasoning_fields); a native
         # field also records its level
         fields = list(reasoning_fields(aliases))
+        refuse_empty = aliases is not None and aliases.empty_reasoning == "refuse"
         for index, field in enumerate(fields):
             level = message_effort.get(field)
+            refusal = ""
+            if refuse_empty:
+                # Aliases(empty_reasoning="refuse"), as Renderer._raw_message_parts
+                for later in fields[index + 1:]:
+                    refusal += (
+                        f"{{% if m[{field!r}] == '' and m[{later!r}] is string and m[{later!r}] != '' %}}"
+                        f"{{{{ raise_exception({empty_reasoning_refusal(field, later)!r}) }}}}{{% endif %}}"
+                    )
             lines.append(
-                f"{{% {'if' if index == 0 else 'elif'} m[{field!r}] is string %}}{{% set _a.reasoning = m[{field!r}] %}}"
+                f"{{% {'if' if index == 0 else 'elif'} m[{field!r}] is string %}}"
+                + refusal
+                + f"{{% set _a.reasoning = m[{field!r}] %}}"
                 + (f"{{% set _a.level = {level!r} %}}" if levels and field in message_effort else "")
             )
         if reasoning.inline_tags is not None:

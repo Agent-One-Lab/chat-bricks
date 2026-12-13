@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Dict, List, Tuple, Union
 from ..constants import Role, ToolPlacement
 from ..errors import ConversationError
 from ..policies.global_policy import GlobalPolicy
-from ..policies.arguments import reasoning_fields, resolve_by
+from ..policies.arguments import empty_reasoning_refusal, reasoning_fields, resolve_by
 from ..policies.reasoning_policy import DROPPED, OFF, SHOWN, Drop
 from ..policies.segments import Parts, strip_marks
 from ..policies.tool_policy import message_tools_refusal, message_tools_roles
@@ -919,8 +919,14 @@ class Renderer:
         content = self._content_text(message.get("content"))
         aliases = self.template.aliases
         fields = list(reasoning_fields(aliases))
-        for field in fields:
+        for index, field in enumerate(fields):
             if isinstance(message.get(field), str):
+                if message[field] == "" and aliases is not None and aliases.empty_reasoning == "refuse":
+                    later = [
+                        f for f in fields[index + 1:] if isinstance(message.get(f), str) and message[f] != ""
+                    ]
+                    if later:
+                        raise ConversationError(empty_reasoning_refusal(field, later[0]))
                 if aliases is not None and field in aliases.message_effort:
                     return message[field], aliases.message_effort[field], content
                 return message[field], self._recorded_level(message, aliases), content

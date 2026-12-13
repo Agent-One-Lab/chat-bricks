@@ -129,13 +129,21 @@ class Aliases:
             ``reasoning``, then the ``message_effort`` fields. Must list every
             ``message_effort`` field. Example (Kimi K2.6):
             ``("reasoning", "reasoning_content")``.
+        empty_reasoning: A reasoning field holding ``""`` while a later one
+            holds text. ``"use"``: the empty one is read (it is the first
+            string). ``"refuse"``: raise ``ConversationError``, for templates
+            whose official code reads the first non-empty field (Kimi K3's
+            ``reasoning_content or reasoning``).
     """
 
     arguments: Dict[str, Tuple[str, Dict[Any, Any]]] = dataclasses.field(default_factory=dict)
     message_effort: Dict[str, str] = dataclasses.field(default_factory=dict)
     reasoning_fields: Optional[Tuple[str, ...]] = None
+    empty_reasoning: str = "use"
 
     def __post_init__(self):
+        if self.empty_reasoning not in ("use", "refuse"):
+            raise TemplateArgumentError("Aliases.empty_reasoning must be 'use' or 'refuse'.")
         if self.reasoning_fields is None:
             return
         self.reasoning_fields = tuple(self.reasoning_fields)
@@ -174,6 +182,15 @@ class Aliases:
 
 
 DEFAULT_REASONING_FIELDS = ("reasoning_content", "reasoning")
+
+
+def empty_reasoning_refusal(field: str, later: str) -> str:
+    """The message for ``Aliases(empty_reasoning="refuse")``."""
+    return (
+        f"Assistant message has an empty '{field}' but a non-empty '{later}': the official "
+        f"template reads the first non-empty field and chat-bricks would read '{field}'. "
+        f"Remove the empty field or fill it."
+    )
 
 
 def reasoning_fields(aliases: Optional[Aliases]) -> Tuple[str, ...]:
