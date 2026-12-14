@@ -143,6 +143,12 @@ class Chat:
             # The tool a result came from, for templates that label results
             # with it ({tool_name}), and the id of the call it answers when it
             # is given as ``id`` (order="call_when_all_match")
+            # Fields the template writes for a system message (current_date, ...)
+            system_policy = getattr(self.template, "system_policy", None)
+            if hf_message["role"] == "system" and system_policy is not None:
+                for key in system_policy.message_fields or {}:
+                    if key in message:
+                        hf_message[key] = message[key]
             if hf_message["role"] == "tool":
                 for key in ("tool", "name", "id"):
                     if key in message:

@@ -651,6 +651,7 @@ class Renderer:
                         tools=system_tools,
                         skills=skills_str,
                         name=self._name(message),
+                        message=message,
                     )
                     elements.append(system_message)
                     roles.append(Role.SYSTEM)
@@ -826,6 +827,12 @@ class Renderer:
         if "tools" in values:
             # Tools attached to this message itself (never the conversation's).
             values["tools"] = self._message_tools_block(message) or ""
+        fields = [f for f in self.template.system_policy.message_fields or {} if message.get(f)]
+        if fields:
+            raise ConversationError(
+                f"Template '{self.template.name}' writes {fields!r} only for the first "
+                f"system message (message {index})."
+            )
         return system_template.format(**values)
 
     def _encode_system_message_default(self, tools=None, skills="") -> str:
@@ -853,7 +860,7 @@ class Renderer:
             system_template=self.template.default_system_template,
         )
 
-    def _encode_system_message(self, content, tools=None, skills="", name="") -> str:
+    def _encode_system_message(self, content, tools=None, skills="", name="", message=None) -> str:
         # Handle both string content and list content formats
         logger.debug(
             f"[Template] Encoding system message for template: {self.template.name}"
@@ -868,12 +875,28 @@ class Renderer:
             )
 
         return self._format_system_template(
-            system_message if default else self._data(system_message),
+            (system_message if default else self._data(system_message)) + self._system_fields(message),
             tools=tools,
             skills=skills,
             system_message_given=True,
             name=name,
         )
+
+    def _system_fields(self, message) -> str:
+        """The first system message's fields as ``SystemPolicy.message_fields``
+        writes them."""
+        text = ""
+        for field, template in (self.template.system_policy.message_fields or {}).items():
+            value = (message or {}).get(field)
+            if not value:
+                continue
+            if not isinstance(value, str):
+                raise ConversationError(
+                    f"Template '{self.template.name}': the system message's {field!r} "
+                    f"must be a string, got {value!r}."
+                )
+            text += fill(template, value=self._data(value))
+        return text
 
     def _format_system_template(
         self,

@@ -45,8 +45,19 @@ class SystemPolicy:
     # list) is written with the template's default ``system_message`` instead,
     # in ``system_template`` (MiniMax-M2). A list of empty parts is not empty.
     default_when_empty: bool = False
+    # ``{field: text}``: fields of the first system message written after its
+    # text (or the default one), in this order; ``text`` contains ``{value}``,
+    # e.g. ``{"current_date": "\nCurrent date: {value}"}`` (MiniMax-M2). An empty
+    # value writes nothing; a value that is not a string, and a field on a
+    # later system message, raise ConversationError.
+    message_fields: Dict[str, str] = None
 
     def __post_init__(self):
+        for field, text in (self.message_fields or {}).items():
+            if "{value}" not in text:
+                raise TemplateArgumentError(
+                    f"SystemPolicy.message_fields[{field!r}] must contain {{value}}."
+                )
         if self.separator is None:
             if self.empty_system_message is not None:
                 raise TemplateArgumentError(
