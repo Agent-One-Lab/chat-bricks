@@ -178,6 +178,10 @@ class ReasoningPolicy:
             its reasoning and removed from the content.
         strip: Characters stripped from both ends of the reasoning, and from the
             start of the content that follows a think block (Qwen: ``"\n"``).
+        inline_strip: Characters stripped from both ends of reasoning found
+            between ``inline_tags``, and of the content left after them, on top
+            of ``strip``. Reasoning and content given in their own fields are
+            not touched (MiniMax: ``"\n"``). Needs ``inline_tags``.
         require_reasoning: Every assistant message must carry its reasoning as a
             string field (an empty string counts). A message without one raises
             ``ConversationError`` instead of being written with an empty think
@@ -202,11 +206,14 @@ class ReasoningPolicy:
     empty_think_block: Optional[str] = None
     inline_tags: Optional[Tuple[str, str]] = None
     strip: str = ""
+    inline_strip: str = ""
     require_reasoning: bool = False
     default_preserve_thinking: Optional[bool] = None
     preserve_overrides_off: bool = False
 
     def __post_init__(self):
+        if self.inline_strip and self.inline_tags is None:
+            raise TemplateArgumentError("inline_strip needs inline_tags.")
         if self.preserve_overrides_off and (self.past_thinking_from != "argument" or self.off is None):
             raise TemplateArgumentError(
                 "preserve_overrides_off needs past_thinking_from='argument' and an `off` form."
@@ -383,4 +390,6 @@ class ReasoningPolicy:
         reasoning = before.split(open_tag)[-1]
         if self.strip:
             reasoning, after = reasoning.lstrip(self.strip), after.lstrip(self.strip)
+        if self.inline_strip:
+            reasoning, after = reasoning.strip(self.inline_strip), after.strip(self.inline_strip)
         return reasoning, after

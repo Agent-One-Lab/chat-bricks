@@ -1506,10 +1506,11 @@ class JinjaGenerator:
             )
         if reasoning.inline_tags is not None:
             open_tag, close_tag = reasoning.inline_tags
+            inline = f".strip({reasoning.inline_strip!r})" if reasoning.inline_strip else ""
             lines += [
                 f"{{% elif {close_tag!r} in _a.txt %}}",
-                f"{{% set _a.reasoning = _a.txt.split({close_tag!r})[0]{rstrip}.split({open_tag!r})[-1]{lstrip} %}}",
-                f"{{% set _a.txt = _a.txt.split({close_tag!r})[-1]{lstrip} %}}",
+                f"{{% set _a.reasoning = _a.txt.split({close_tag!r})[0]{rstrip}.split({open_tag!r})[-1]{lstrip}{inline} %}}",
+                f"{{% set _a.txt = _a.txt.split({close_tag!r})[-1]{lstrip}{inline} %}}",
             ]
         if reasoning.require_reasoning:
             message = (
