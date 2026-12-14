@@ -92,7 +92,10 @@ class Chat:
 
     def _convert_single_message_to_hf_format(self, message: Dict) -> Dict:
         if isinstance(message["content"], str):
-            if self.use_list_content:
+            # chat-bricks templates take string content as it is (some write a
+            # string differently from a list of parts); HF vision templates
+            # expect a list of parts.
+            if self.use_list_content and isinstance(self.template, HFTemplate):
                 message["content"] = [{"type": "text", "text": message["content"]}]
         elif isinstance(message["content"], list):
             if self.use_list_content:
