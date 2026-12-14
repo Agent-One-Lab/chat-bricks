@@ -598,6 +598,87 @@ register_template(
     )
 )
 
+# MiniMax-M2 and MiniMax-M2.5, checked against their official chat templates,
+# which differ only in the default system text and in content given as None
+# (M2 writes nothing, M2.5 the text "None", which chat-bricks refuses).
+#   - One system turn: the system message (the default one when there is none or
+#     its content is empty), its current_date / current_location fields, then the
+#     tools. A system message that is not first is refused (the official
+#     templates drop it).
+#   - Reasoning is written only for turns after the last user message, and not
+#     when empty; the generation prompt always opens a think block. Inline
+#     <think> reasoning and the content after it lose their newlines at both ends.
+#   - Tool calls are XML; tool results share one `]~b]tool` turn.
+# Refused where the official templates fail or write something else: tools not
+# given as {"function": ...}, a tool message not after an assistant message
+# with tool calls, and tool content that is not a string. The official
+# templates are not shipped (not MIT licensed); the Jinja export is refused.
+def _minimax_m2(name: str, identity: str, refuse_none_content: bool) -> Template:
+    return Template(
+        name=name,
+        global_policy=GlobalPolicy(prefix="]~!b[", refuse_none_content=refuse_none_content),
+        system_template="]~b]system\n{system_message}{tools}[e~[\n",
+        system_message=identity,
+        tools_template=(
+            "\n\n# Tools\nYou may call one or more tools to assist with the user query.\n"
+            "Here are the tools available in JSONSchema format:\n\n<tools>\n{tools}</tools>\n\n"
+            "When making tool calls, use XML format to invoke tools and pass parameters:\n\n"
+            "<minimax:tool_call>\n<invoke name=\"tool-name-1\">\n"
+            "<parameter name=\"param-key-1\">param-value-1</parameter>\n"
+            "<parameter name=\"param-key-2\">param-value-2</parameter>\n...\n</invoke>\n"
+            "</minimax:tool_call>"
+        ),
+        single_tool_template="<tool>{tool}</tool>\n",
+        user_template="]~b]user\n{content}[e~[\n",
+        assistant_template="]~b]ai\n{think_block}{content}{tool_calls}[e~[\n",
+        generation_prompt="]~b]ai\n{think_prefill}",
+        stop_words=["[e~["],
+        reasoning=ReasoningPolicy(
+            think_block="<think>\n{reasoning_content}\n</think>\n\n",
+            history=Drop(leaves=""),
+            empty_reasoning_block=False,
+            inline_tags=("<think>", "</think>"),
+            inline_strip="\n",
+        ),
+        tool_policy=ToolPolicy(
+            formatter=FunctionJsonFormatter(drop_keys=(), skip_deferred=False, tool_suffix="", require_function=True)
+        ),
+        tool_call_policy=ToolCallPolicy(
+            tool_calls="\n<minimax:tool_call>\n{tool_call}</minimax:tool_call>",
+            tool_call='<invoke name="{name}">\n{arguments}</invoke>\n',
+            arguments=PerArgument('<parameter name="{key}">{value}</parameter>\n'),
+        ),
+        tool_result_policy=ToolResultPolicy(
+            tool_result="\n<response>{content}</response>",
+            tool_results="]~b]tool{tool_result}[e~[\n",
+            require_call=True,
+            string_content_only=True,
+        ),
+        system_policy=SystemPolicy(
+            default_when_empty=True,
+            message_fields={
+                "current_date": "\nCurrent date: {value}",
+                "current_location": "\nCurrent location: {value}",
+            },
+        ),
+    )
+
+
+register_template(
+    _minimax_m2(
+        "minimax-m2",
+        "You are MiniMax-M2, a helpful AI assistant built by MiniMax. Knowledge cutoff: 2025-06.",
+        refuse_none_content=False,
+    )
+)
+register_template(
+    _minimax_m2(
+        "minimax-m2.5",
+        "You are a helpful assistant. Your name is MiniMax-M2.5 and is built by MiniMax.",
+        refuse_none_content=True,
+    )
+)
+
 register_template(
     Template(
         name="phi-4",
