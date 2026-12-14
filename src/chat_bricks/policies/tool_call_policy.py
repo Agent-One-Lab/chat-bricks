@@ -456,6 +456,9 @@ class ToolResultPolicy:
         require_call: A tool message must come after an assistant message with
             tool calls, with no assistant message without them in between
             (MiniMax-M2); otherwise ``ConversationError``.
+        string_content_only: A tool message's content must be a string; a
+            list of parts or None raises ``ConversationError`` (MiniMax-M2
+            writes a list of parts differently, which is not supported yet).
     """
 
     tool_result: str = "{content}"
@@ -468,6 +471,7 @@ class ToolResultPolicy:
     require_content: bool = False
     index_start: int = 0
     require_call: bool = False
+    string_content_only: bool = False
 
     def __post_init__(self):
         if "{content}" not in self.tool_result:
@@ -480,17 +484,23 @@ class ToolResultPolicy:
             raise ValueError("merge_following_user needs merge=True.")
 
     def check(self, messages: List[Dict], template_name: str = "") -> None:
-        """Refuse tool messages the policy does not allow (``require_call``)."""
-        if not self.require_call:
-            return
+        """Refuse tool messages the policy does not allow (``require_call``,
+        ``string_content_only``)."""
         answered = False
         for index, message in enumerate(messages):
             if message.get("role") == "assistant":
                 answered = bool(message.get("tool_calls"))
-            elif message.get("role") == "tool" and not answered:
+            if message.get("role") != "tool":
+                continue
+            if self.require_call and not answered:
                 raise ConversationError(
                     f"Template '{template_name}': tool message {index} does not follow an "
                     f"assistant message with tool calls."
+                )
+            if self.string_content_only and not isinstance(message.get("content"), str):
+                raise ConversationError(
+                    f"Template '{template_name}' takes a tool message's content only as a "
+                    f"string (message {index})."
                 )
 
     def reorder(self, messages: List[Dict]) -> List[Dict]:
