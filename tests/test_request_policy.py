@@ -80,6 +80,10 @@ def test_the_text_is_masked():
     assert elements[-1].endswith("<must call>") and masks[-1]
 
 
+def test_a_copy_keeps_the_policy():
+    assert prompt(USER, template=toy().copy(), tool_choice="required") == "<u>q</u><must call><a>"
+
+
 def test_chat_passes_the_arguments():
     assert Chat(toy(), USER).prompt(add_generation_prompt=True, tool_choice="none") == "<u>q</u><must not call><a>"
 

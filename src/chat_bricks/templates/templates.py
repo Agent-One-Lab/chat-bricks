@@ -943,6 +943,7 @@ class Template:
             arguments=deepcopy(self.arguments),
             aliases=deepcopy(self.aliases),
             segments=deepcopy(self.segments),
+            request_policy=deepcopy(self.request_policy),
             chat_template=self.chat_template,
         )
 
