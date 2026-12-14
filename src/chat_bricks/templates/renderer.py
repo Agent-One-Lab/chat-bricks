@@ -6,7 +6,7 @@ import warnings
 from typing import TYPE_CHECKING, Dict, List, Tuple, Union
 
 from ..constants import Role, ToolPlacement
-from ..errors import ConversationError
+from ..errors import ConversationError, content_part_type
 from ..policies.global_policy import GlobalPolicy
 from ..policies.arguments import empty_reasoning_refusal, reasoning_fields, resolve_by
 from ..policies.reasoning_policy import DROPPED, OFF, SHOWN, Drop
@@ -111,7 +111,7 @@ class Renderer:
             # text = content[0]["text"]
             text = ""
             for item in tool_observation_content:
-                if item["type"] == "text":
+                if content_part_type(item) == "text":
                     text += item["text"]
                 elif item["type"] == "image":
                     text += self._vision_placeholder(item["type"])
@@ -334,12 +334,17 @@ class Renderer:
             return ""
         if isinstance(content, str):
             return content
-        if len(content) == 1 and content[0].get("type") == "text" and isinstance(content[0]["text"], str):
+        if (
+            len(content) == 1
+            and isinstance(content[0], dict)
+            and content[0].get("type") == "text"
+            and isinstance(content[0]["text"], str)
+        ):
             # Kept as given (a Parts stays Parts)
             return content[0]["text"]
         text = ""
         for item in content:
-            if item["type"] == "text":
+            if content_part_type(item) == "text":
                 text += item["text"]
             elif item["type"] in ("image", "image_url", "video"):
                 text += self._vision_placeholder(item["type"])

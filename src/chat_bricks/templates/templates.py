@@ -10,7 +10,7 @@ from collections import defaultdict
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple, Union
 
-from ..errors import ConversationError
+from ..errors import ConversationError, content_part_type
 from ..policies import (Aliases, Argument, AssistantPolicy, By, GlobalPolicy,
                         PrefillMismatchError, ReasoningPolicy, SkillPolicy, SystemPolicy,
                         TemplateArgumentError, ToolCallPolicy, ToolPolicy,
@@ -806,7 +806,7 @@ class Template:
                 continue
             if isinstance(content, list):
                 for item in content:
-                    if item["type"] == "text":
+                    if content_part_type(item) == "text":
                         continue
                     elif item["type"] in ["image", "image_url", "image_base64"]:
                         vision_inputs["image"].append(

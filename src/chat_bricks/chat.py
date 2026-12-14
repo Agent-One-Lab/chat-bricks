@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, Dict, List, Union
 
-from .errors import ConversationError
+from .errors import ConversationError, content_part_type
 from .registry import get_template
 from .templates import HFTemplate, Template
 
@@ -97,7 +97,7 @@ class Chat:
         elif isinstance(message["content"], list):
             if self.use_list_content:
                 for item in message["content"]:
-                    if item["type"] == "text":
+                    if content_part_type(item) == "text":
                         continue
                     elif item["type"] in ["image", "image_url"]:
                         pass
@@ -106,7 +106,7 @@ class Chat:
             else:
                 if (
                     len(message["content"]) == 1
-                    and message["content"][0]["type"] == "text"
+                    and content_part_type(message["content"][0]) == "text"
                 ):
                     message["content"] = message["content"][0]["text"]
 
