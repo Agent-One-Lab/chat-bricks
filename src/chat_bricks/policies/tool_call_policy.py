@@ -453,6 +453,9 @@ class ToolResultPolicy:
             (``tool_call_id``, else ``id``; empty values do not count), no id
             repeats on either side, and every result's id is a call's id.
             Otherwise the run is left as it is.
+        require_call: A tool message must come after an assistant message with
+            tool calls, with no assistant message without them in between
+            (MiniMax-M2); otherwise ``ConversationError``.
     """
 
     tool_result: str = "{content}"
@@ -464,6 +467,7 @@ class ToolResultPolicy:
     order: str = "message"
     require_content: bool = False
     index_start: int = 0
+    require_call: bool = False
 
     def __post_init__(self):
         if "{content}" not in self.tool_result:
@@ -474,6 +478,20 @@ class ToolResultPolicy:
             raise ValueError(f"ToolResultPolicy.order must be one of {ORDERS!r}.")
         if self.merge_following_user and not self.merge:
             raise ValueError("merge_following_user needs merge=True.")
+
+    def check(self, messages: List[Dict], template_name: str = "") -> None:
+        """Refuse tool messages the policy does not allow (``require_call``)."""
+        if not self.require_call:
+            return
+        answered = False
+        for index, message in enumerate(messages):
+            if message.get("role") == "assistant":
+                answered = bool(message.get("tool_calls"))
+            elif message.get("role") == "tool" and not answered:
+                raise ConversationError(
+                    f"Template '{template_name}': tool message {index} does not follow an "
+                    f"assistant message with tool calls."
+                )
 
     def reorder(self, messages: List[Dict]) -> List[Dict]:
         """``order="call_when_all_match"`` / ``"call_when_ids_unique"``: the

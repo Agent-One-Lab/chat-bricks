@@ -1120,6 +1120,8 @@ class JinjaGenerator:
                 raise self._unsupported("a tool-result policy chosen by an argument")
             if result_policy.order in ("call_when_all_match", "call_when_ids_unique"):
                 raise self._unsupported(f"ToolResultPolicy(order={result_policy.order!r})")
+            if result_policy.require_call:
+                raise self._unsupported("ToolResultPolicy(require_call=True)")
             self._fields(result_policy.tool_result, {"content", "tool_call_id"}, "tool_result")
             self._fields(result_policy.tool_results, {"tool_result"}, "tool_results")
         if self._work:

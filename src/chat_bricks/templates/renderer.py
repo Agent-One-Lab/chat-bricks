@@ -198,6 +198,7 @@ class Renderer:
         order (if it asks for that), and optionally joined by the user message
         that follows them.
         """
+        policy.check(messages, self.template.name)
         messages = policy.reorder(messages)
         preprocessed = []
         call_ids: List[str] = []
