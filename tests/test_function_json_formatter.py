@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from chat_bricks import Chat, FunctionJsonFormatter, Template, ToolPolicy
+from chat_bricks import Chat, ConversationError, FunctionJsonFormatter, Template, ToolPolicy
 
 A = {"type": "function", "function": {"name": "a", "description": "é", "parameters": {"type": "object"}, "strict": True}}
 DEFERRED = {"type": "function", "function": {"name": "b", "defer_loading": True, "parameters": {}}}
@@ -55,3 +55,10 @@ def test_in_a_template_an_all_deferred_list_is_still_written():
     assert Chat(template, messages, tools=[A, DEFERRED]).prompt() == (
         '<tools>\n{"name": "a", "description": "é", "parameters": {"type": "object"}}\n</tools><u>q'
     )
+
+
+@pytest.mark.parametrize("tool", [PLAIN, {"type": "function", "function": "f"}])
+def test_require_function(tool):
+    with pytest.raises(ConversationError, match="must have a 'function' object"):
+        FunctionJsonFormatter(require_function=True).format([A, tool])
+    assert FunctionJsonFormatter(require_function=True).format([A]) == FunctionJsonFormatter().format([A])

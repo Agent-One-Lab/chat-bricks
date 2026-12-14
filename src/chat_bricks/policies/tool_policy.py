@@ -5,6 +5,7 @@ from typing import Dict  # Added for content processor typing
 from typing import Any, Callable, List, Optional, Tuple
 
 from ..constants import ToolPlacement
+from ..errors import ConversationError
 from ._deprecation import _UNSET, renamed, renamed_property
 
 
@@ -345,6 +346,9 @@ class FunctionJsonFormatter(ToolFormatter):
             ``defer_loading`` (loaded later by tool search).
         ensure_ascii: Passed to ``json.dumps``.
         tool_suffix: Text after each tool's JSON.
+        require_function: A tool without a ``function`` object raises
+            ``ConversationError`` instead of being written as it is
+            (MiniMax-M2's template fails on one).
     """
 
     def __init__(
@@ -353,15 +357,19 @@ class FunctionJsonFormatter(ToolFormatter):
         skip_deferred: bool = True,
         ensure_ascii: bool = False,
         tool_suffix: str = "\n",
+        require_function: bool = False,
     ):
         self.drop_keys = tuple(drop_keys)
         self.skip_deferred = skip_deferred
         self.ensure_ascii = ensure_ascii
         self.tool_suffix = tool_suffix
+        self.require_function = require_function
 
     def format(self, tools: List[Dict]) -> str:
         out = []
         for tool in tools:
+            if self.require_function and not (isinstance(tool, dict) and isinstance(tool.get("function"), dict)):
+                raise ConversationError(f"A tool must have a 'function' object, got {tool!r}.")
             function = tool["function"] if isinstance(tool, dict) and "function" in tool else tool
             if not isinstance(function, dict):
                 raise ValueError(f"FunctionJsonFormatter: a tool must be a dict, got {function!r}.")
