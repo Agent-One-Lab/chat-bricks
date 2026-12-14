@@ -12,7 +12,11 @@ refused rather than written differently:
 * an empty reasoning field hiding a later one (``empty_first_field``);
 * image and video parts (``media``);
 * tool-call arguments given as a string that ``json.dumps`` cannot write back
-  exactly (``args_*``), since each value is written with its text from it.
+  exactly (``args_*``), since each value is written with its text from it;
+* request options the official encoder ignores or writes oddly
+  (``refused_request_*``): a ``tool_choice`` naming a function, an unknown
+  ``response_format`` type, a ``json_schema`` format without
+  ``json_schema.schema``, and a schema holding a control token.
 """
 
 import copy
@@ -31,7 +35,7 @@ MODELS = {
 }
 # Cases only the builtins refuse
 REFUSED = {"empty_first_field", "media"}
-REFUSED_PREFIX = "args_"
+REFUSED_PREFIXES = ("args_", "refused_request_")
 
 
 def _load(model):
@@ -54,7 +58,7 @@ def _id(item):
 
 
 def _refused(case):
-    return "error" in case or case["name"] in REFUSED or case["name"].startswith(REFUSED_PREFIX)
+    return "error" in case or case["name"] in REFUSED or case["name"].startswith(REFUSED_PREFIXES)
 
 
 def _chat(model, case):

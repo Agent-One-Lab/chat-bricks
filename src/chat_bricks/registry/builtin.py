@@ -4,7 +4,7 @@ from ..policies import (Aliases, Argument, AssistantPolicy, By, Drop, Effort,
                         JsonFormatterNoBreakLine, JsonIndentedFormatter,
                         JsonObject, JsonQwenFormatter, JsonType, Keep,
                         Llama32DateProcessor, PerArgument,
-                        Qwen25AssistantContentProcessor, ReasoningPolicy,
+                        Qwen25AssistantContentProcessor, ReasoningPolicy, RequestPolicy,
                         Segments, SystemPolicy, ToolCallPolicy, ToolMainContentProcessor,
                         ToolPolicy, ToolResultPolicy, TypeScriptFormatter,
                         xml_attribute)
@@ -1041,7 +1041,9 @@ register_template(
 # on and never when it is off. Tool-call arguments keep each value's text from
 # the arguments string (one that json.dumps cannot reproduce is refused); a
 # string that is not a JSON object is written as a json block. A system
-# message carrying tools is written as "New Tools Available".
+# message carrying tools is written as "New Tools Available". After the last
+# message: the tool_choice ("required" / "none") and response_format
+# ("json_object" / "json_schema") turns, per render (RequestPolicy).
 _K3_CONTROL = ("<|open|>", "<|close|>", "<|sep|>", "<|end_of_msg|>")
 _K3_EFFORT_LEVELS = ["low", "high", "max"]
 _K3_EFFORT = (
@@ -1054,6 +1056,11 @@ _K3_NEW_TOOLS = (
     "## New Tools Available\nThe system dynamically extends the toolset via lazy-loading.\n"
     "You have access to all existing and extended tools.\nHere are the specs for the extended tools.\n\n"
     "```json\n{tools}\n```"
+)
+
+_K3_JSON_ONLY = (
+    "Your response must be raw JSON data without markdown code blocks (```json) or any additional "
+    "formatting."
 )
 
 
@@ -1112,6 +1119,32 @@ def _kimi_k3(name, text_parts):
             empty_reasoning="refuse",
         ),
         segments=Segments(_K3_CONTROL, text_parts=text_parts),
+        request_policy=RequestPolicy(
+            tool_choice={
+                "required": _k3_system_turn(
+                    "tool-choice",
+                    "The system is invoked with `tool_choice=required`.\n"
+                    "You MUST call tools in the next message.",
+                ),
+                "none": _k3_system_turn(
+                    "tool-choice",
+                    "The system is invoked with `tool_choice=none`.\n"
+                    "You MUST NOT call any tools in the next message.",
+                ),
+            },
+            response_format={
+                "json_object": _k3_system_turn(
+                    "response-format",
+                    f"The system is invoked with `response_format=json_object`.\n{_K3_JSON_ONLY}",
+                ),
+                "json_schema": _k3_system_turn(
+                    "response-format",
+                    f"The system is invoked with `response_format=json_schema`.\n{_K3_JSON_ONLY}\n"
+                    "The JSON data must match the following schema:\n```json\n{schema}\n```",
+                ),
+            },
+            schema_json=Json(ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+        ),
         tool_policy=ToolPolicy(
             formatter=JsonCompactFormatter(ensure_ascii=False, sort_keys=True),
             message_tools="instead",
