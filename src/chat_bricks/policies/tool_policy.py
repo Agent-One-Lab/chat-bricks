@@ -335,6 +335,46 @@ class JsonFormatterNoBreakLine(JsonFormatter):
         )
 
 
+class FunctionJsonFormatter(ToolFormatter):
+    """Each tool's ``function`` object (the tool itself when it has none) as
+    ``json.dumps``, each followed by ``tool_suffix`` (GLM-5.3).
+
+    Args:
+        drop_keys: Keys of the function object that are not written.
+        skip_deferred: Leave out tools whose function object has a true
+            ``defer_loading`` (loaded later by tool search).
+        ensure_ascii: Passed to ``json.dumps``.
+        tool_suffix: Text after each tool's JSON.
+    """
+
+    def __init__(
+        self,
+        drop_keys: Tuple[str, ...] = ("strict", "defer_loading"),
+        skip_deferred: bool = True,
+        ensure_ascii: bool = False,
+        tool_suffix: str = "\n",
+    ):
+        self.drop_keys = tuple(drop_keys)
+        self.skip_deferred = skip_deferred
+        self.ensure_ascii = ensure_ascii
+        self.tool_suffix = tool_suffix
+
+    def format(self, tools: List[Dict]) -> str:
+        out = []
+        for tool in tools:
+            function = tool["function"] if isinstance(tool, dict) and "function" in tool else tool
+            if not isinstance(function, dict):
+                raise ValueError(f"FunctionJsonFormatter: a tool must be a dict, got {function!r}.")
+            if self.skip_deferred and function.get("defer_loading"):
+                continue
+            kept = {key: value for key, value in function.items() if key not in self.drop_keys}
+            out.append(json.dumps(kept, ensure_ascii=self.ensure_ascii) + self.tool_suffix)
+        return "".join(out)
+
+    def jinja(self) -> str:
+        raise NotImplementedError("FunctionJsonFormatter has no Jinja form yet.")
+
+
 try:
     import yaml as _yaml  # optional dependency
 

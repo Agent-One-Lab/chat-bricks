@@ -9,7 +9,7 @@ from .system_policy import (Llama32DateProcessor, SystemContentProcessor,
 from .skill_policy import SkillPolicy
 from .tool_call_policy import (Json, JsonObject, JsonType, PerArgument, ToolCallPolicy,
                                ToolResultPolicy)
-from .tool_policy import (DeepSeekV4ToolCallContentProcessor,
+from .tool_policy import (DeepSeekV4ToolCallContentProcessor, FunctionJsonFormatter,
                           JsonCompactFormatter, JsonFormatter,
                           JsonFormatterNoBreakLine, JsonIndentedFormatter,
                           JsonMinifiedFormatter, JsonQwenFormatter,
@@ -49,6 +49,7 @@ __all__ = [
     "JsonCompactFormatter",
     "JsonFormatter",
     "JsonFormatterNoBreakLine",
+    "FunctionJsonFormatter",
     "JsonIndentedFormatter",
     "JsonMinifiedFormatter",
     "JsonQwenFormatter",
