@@ -1065,6 +1065,8 @@ class JinjaGenerator:
         if template.system_policy.message_fields:
             raise self._unsupported("SystemPolicy(message_fields=...)")
         reasoning = template.reasoning
+        if reasoning is not None and not reasoning.empty_reasoning_block:
+            raise self._unsupported("ReasoningPolicy(empty_reasoning_block=False)")
         if reasoning is not None:
             effort = reasoning.effort
             if effort is not None and effort.text and "{effort_text}" in (template.tools_template or ""):

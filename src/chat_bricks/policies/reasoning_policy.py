@@ -178,6 +178,11 @@ class ReasoningPolicy:
             its reasoning and removed from the content.
         strip: Characters stripped from both ends of the reasoning, and from the
             start of the content that follows a think block (Qwen: ``"\n"``).
+        empty_reasoning_block: With ``past_thinking_from="argument"`` and
+            thinking on, whether a turn without reasoning (none, or empty) gets a
+            think block with empty reasoning. ``False``: it is written as a
+            dropped turn is (``Drop.leaves``; nothing with ``Keep``), as
+            MiniMax-M2 does.
         inline_strip: Characters stripped from both ends of reasoning found
             between ``inline_tags``, and of the content left after them, on top
             of ``strip``. Reasoning and content given in their own fields are
@@ -207,11 +212,17 @@ class ReasoningPolicy:
     inline_tags: Optional[Tuple[str, str]] = None
     strip: str = ""
     inline_strip: str = ""
+    empty_reasoning_block: bool = True
     require_reasoning: bool = False
     default_preserve_thinking: Optional[bool] = None
     preserve_overrides_off: bool = False
 
     def __post_init__(self):
+        if not self.empty_reasoning_block and self.past_thinking_from != "argument":
+            raise TemplateArgumentError(
+                "empty_reasoning_block=False applies only with past_thinking_from='argument' "
+                "(use empty_think_block with 'message')."
+            )
         if self.inline_strip and self.inline_tags is None:
             raise TemplateArgumentError("inline_strip needs inline_tags.")
         if self.preserve_overrides_off and (self.past_thinking_from != "argument" or self.off is None):
@@ -369,6 +380,8 @@ class ReasoningPolicy:
         ):
             return OFF
         if self.drops_history(arguments, has_tools) and before_boundary:
+            return DROPPED
+        if not has_reasoning and not self.empty_reasoning_block:
             return DROPPED
         return SHOWN
 
