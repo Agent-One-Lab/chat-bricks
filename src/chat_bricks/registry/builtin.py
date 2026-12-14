@@ -1,5 +1,5 @@
 from ..constants import ToolPlacement
-from ..policies import (Aliases, Argument, AssistantPolicy, By, Drop, Effort,
+from ..policies import (Aliases, Argument, AssistantPolicy, By, Drop, Effort, FunctionJsonFormatter,
                         GlobalPolicy, Json, JsonCompactFormatter, JsonFormatter,
                         JsonFormatterNoBreakLine, JsonIndentedFormatter,
                         JsonObject, JsonQwenFormatter, JsonType, Keep,
@@ -525,6 +525,78 @@ def _glm_4_7_family(name: str) -> Template:
 
 register_template(_glm_4_7_family("glm-4.7"))
 register_template(_glm_4_7_family("glm-5"))
+
+# GLM-5.3 (also GLM-5.3-Flash, whose template differs only for media parts),
+# checked against its official chat template. Compared with GLM-5:
+#   - `<|system|>Reasoning Effort: Max` comes first (`low`/`high` give Low/High;
+#     None is written as Max, as the official template does; other levels such as
+#     "medium", which it silently writes as Max, are refused).
+#   - Thinking cannot be turned off (the official template ignores
+#     enable_thinking; chat-bricks refuses enable_thinking=False).
+#   - Earlier reasoning is kept by default (clear_thinking=False); a turn without
+#     reasoning, or whose reasoning is dropped, has `<think></think>`; reasoning is
+#     written as given, not stripped.
+#   - The tool list holds each tool's function object without `strict` and
+#     `defer_loading`; tools with `defer_loading` are left out (tool search).
+#   - Tool results follow the call order when the ids allow it.
+# Tool search results (`tool_reference` items) and tool messages carrying several
+# `output` entries are not supported yet, nor are media parts. The official
+# template is not shipped as `chat_template` (its licence is not MIT), and the
+# Jinja export is refused.
+_GLM_5_3_EFFORT = {None: "Max", "low": "Low", "high": "High", "max": "Max"}
+
+register_template(
+    Template(
+        name="glm-5.3",
+        global_policy=GlobalPolicy(prefix="[gMASK]<sop>"),
+        system_template="{effort_text}{tools}<|system|>{system_message}",
+        default_system_template="{effort_text}{tools}",
+        tools_template=(
+            "<|system|>\n# Tools\n\n"
+            "You may call one or more functions to assist with the user query.\n\n"
+            "You are provided with function signatures within <tools></tools> XML tags:\n"
+            "<tools>\n{tools}</tools>\n\n"
+            "For each function call, output the function name and arguments within "
+            "the following XML format:\n"
+            "<tool_call>{{function-name}}<arg_key>{{arg-key-1}}</arg_key><arg_value>{{arg-value-1}}</arg_value>"
+            "<arg_key>{{arg-key-2}}</arg_key><arg_value>{{arg-value-2}}</arg_value>...</tool_call>"
+        ),
+        user_template="<|user|>{content}",
+        assistant_template="<|assistant|>{think_block}{content}{tool_calls}",
+        generation_prompt="<|assistant|>{think_prefill}",
+        assistant_policy=AssistantPolicy(content_processor=_GLMReplyText()),
+        reasoning=ReasoningPolicy(
+            think_block="<think>{reasoning_content}</think>",
+            history=Drop(leaves="<think></think>"),
+            default_preserve_thinking=True,
+            inline_tags=("<think>", "</think>"),
+            effort=Effort(
+                levels=list(_GLM_5_3_EFFORT),
+                default="max",
+                text={level: f"<|system|>Reasoning Effort: {text}" for level, text in _GLM_5_3_EFFORT.items()},
+            ),
+        ),
+        aliases=Aliases(
+            arguments={"clear_thinking": ("preserve_thinking", {True: False, False: True})}
+        ),
+        tool_policy=ToolPolicy(formatter=FunctionJsonFormatter()),
+        tool_call_policy=ToolCallPolicy(
+            tool_call="<tool_call>{name}{arguments}</tool_call>",
+            arguments=PerArgument("<arg_key>{key}</arg_key><arg_value>{value}</arg_value>"),
+        ),
+        tool_result_policy=ToolResultPolicy(
+            tool_result="<tool_response>{content}</tool_response>",
+            tool_results="<|observation|>{tool_result}",
+            order="call_when_ids_unique",
+        ),
+        stop_words=["<|user|>", "<|observation|>", "<|endoftext|>"],
+        system_policy=SystemPolicy(
+            system_message_anywhere=True,
+            use_system=True,
+            use_system_without_system_message=True,
+        ),
+    )
+)
 
 register_template(
     Template(

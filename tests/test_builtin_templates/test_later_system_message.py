@@ -46,6 +46,7 @@ ACCEPTING = {
     "kimi-k2.7-code": "moonshotai/Kimi-K2.7-Code",
     "kimi-k3": "moonshotai/Kimi-K3",
     "kimi-k3.1": "moonshotai/Kimi-K3.1-Pro",
+    "glm-5.3": "zai-org/GLM-5.3",
     "k2-horizon": None,
     "deepseek-v4.1": None,
 }
@@ -103,10 +104,20 @@ def test_written_as_the_official_template_does_with_a_warning(name):
     assert _around_later_system(ours) == _around_later_system(_official(name))
 
 
-# Templates tokenized piece by piece (Segments) have no Jinja export
-@pytest.mark.parametrize(
-    "name", [n for n in ACCEPTING if not get_template(n).chat_template and get_template(n).segments is None]
-)
+def _generated_jinja(name):
+    """Whether the template's Jinja is generated: it has no ``chat_template``
+    and the generator supports it (not Segments, for example)."""
+    template = get_template(name)
+    if template.chat_template:
+        return False
+    try:
+        template.jinja_template()
+    except NotImplementedError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("name", [n for n in ACCEPTING if _generated_jinja(n)])
 def test_generated_jinja_writes_it_too(name):
     rendered, _ = render_jinja_template(
         conversations=[MESSAGES],
