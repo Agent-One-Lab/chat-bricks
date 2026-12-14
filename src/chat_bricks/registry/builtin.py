@@ -1,12 +1,13 @@
 from ..constants import ToolPlacement
 from ..policies import (Aliases, Argument, AssistantPolicy, By, Drop, Effort,
-                        GlobalPolicy, JsonCompactFormatter, JsonFormatter,
+                        GlobalPolicy, Json, JsonCompactFormatter, JsonFormatter,
                         JsonFormatterNoBreakLine, JsonIndentedFormatter,
-                        JsonObject, JsonQwenFormatter, Keep,
+                        JsonObject, JsonQwenFormatter, JsonType, Keep,
                         Llama32DateProcessor, PerArgument,
                         Qwen25AssistantContentProcessor, ReasoningPolicy,
-                        SystemPolicy, ToolCallPolicy, ToolMainContentProcessor,
-                        ToolPolicy, ToolResultPolicy, TypeScriptFormatter)
+                        Segments, SystemPolicy, ToolCallPolicy, ToolMainContentProcessor,
+                        ToolPolicy, ToolResultPolicy, TypeScriptFormatter,
+                        xml_attribute)
 from ..policies.assistant_policy import AssistantContentProcessor
 from ..policies.k2 import K2ArgumentType, K2ToolPresentation
 from ..policies.k2 import official_template as k2_official_template
@@ -1028,6 +1029,120 @@ register_template(
         thinking_switch=False,
     )
 )
+
+# moonshotai/Kimi-K3: no Jinja template; its tokenizer builds the prompt in
+# Python (encoding_k3.py) and tokenizes it piece by piece: the control tokens
+# as special tokens, each piece of message data on its own (Segments). Every
+# turn is <|open|>message attrs<|sep|>...<|close|>message<|sep|><|end_of_msg|>;
+# names and other attribute values are escaped. Before the messages: the tool
+# declaration (tools=...), then the thinking-effort turn (thinking on and an
+# effort other than None; "max" by default, "medium" refused as the official
+# encoder does). Assistant turns always have a think channel when thinking is
+# on and never when it is off. Tool-call arguments keep each value's text from
+# the arguments string (one that json.dumps cannot reproduce is refused); a
+# string that is not a JSON object is written as a json block. A system
+# message carrying tools is written as "New Tools Available".
+_K3_CONTROL = ("<|open|>", "<|close|>", "<|sep|>", "<|end_of_msg|>")
+_K3_EFFORT_LEVELS = ["low", "high", "max"]
+_K3_EFFORT = (
+    "`thinking_effort` guides on how much to think in your thinking channel (not including the "
+    "response channel), supported values include `low`, `medium`, `high`, and `max`.\n"
+    "Now the system is invoked with `thinking_effort={level}`."
+)
+_K3_TOOLS = "# Tools\nHere are the available tools, described in JSONSchema.\n\n```json\n{tools}\n```"
+_K3_NEW_TOOLS = (
+    "## New Tools Available\nThe system dynamically extends the toolset via lazy-loading.\n"
+    "You have access to all existing and extended tools.\nHere are the specs for the extended tools.\n\n"
+    "```json\n{tools}\n```"
+)
+
+
+def _k3_system_turn(kind, body):
+    return f'<|open|>message role="system" type="{kind}"<|sep|>{body}<|close|>message<|sep|><|end_of_msg|>'
+
+
+def _kimi_k3(name, text_parts):
+    """``text_parts``: how a message's text parts are tokenized
+    (``Segments.text_parts``)."""
+    return Template(
+        name=name,
+        system_template=(
+            '{tools}{effort_text}<|open|>message role="system"{name}<|sep|>{system_message}'
+            "<|close|>message<|sep|><|end_of_msg|>"
+        ),
+        default_system_template="{tools}{effort_text}",
+        tools_template=_k3_system_turn("tool-declare", _K3_TOOLS),
+        user_template='<|open|>message role="user"{name}<|sep|>{content}<|close|>message<|sep|><|end_of_msg|>',
+        assistant_template=(
+            '<|open|>message role="assistant"{name}<|sep|>{think_block}{content}<|close|>response<|sep|>'
+            "{tool_calls}<|close|>message<|sep|><|end_of_msg|>"
+        ),
+        generation_prompt='<|open|>message role="assistant"<|sep|>{think_prefill}',
+        stop_words=["<|end_of_msg|>"],
+        name_template=' name="{name}"',
+        # The official encoding has no BOS, though the tokenizer defines one
+        global_policy=GlobalPolicy(attribute_escape=xml_attribute, add_bos=False),
+        system_policy=SystemPolicy(
+            system_message_anywhere=True,
+            use_system=True,
+            use_system_without_system_message=True,
+        ),
+        reasoning=ReasoningPolicy(
+            think_block="<|open|>think<|sep|>{reasoning_content}<|close|>think<|sep|><|open|>response<|sep|>",
+            off="<|open|>response<|sep|>",
+            history=Keep(),
+            effort=Effort(
+                levels=[None] + _K3_EFFORT_LEVELS,
+                default="max",
+                text={
+                    level: _k3_system_turn("thinking-effort", _K3_EFFORT.format(level=level))
+                    for level in _K3_EFFORT_LEVELS
+                },
+                needs_thinking=True,
+            ),
+        ),
+        aliases=Aliases(
+            arguments={
+                "thinking": ("enable_thinking", {True: True, False: False}),
+                "thinking_effort": (
+                    "reasoning_effort",
+                    {level: level for level in [None] + _K3_EFFORT_LEVELS},
+                ),
+            },
+            empty_reasoning="refuse",
+        ),
+        segments=Segments(_K3_CONTROL, text_parts=text_parts),
+        tool_policy=ToolPolicy(
+            formatter=JsonCompactFormatter(ensure_ascii=False, sort_keys=True),
+            message_tools="instead",
+            message_tools_template=_k3_system_turn("tool-declare", _K3_NEW_TOOLS),
+        ),
+        tool_call_policy=ToolCallPolicy(
+            tool_calls="<|open|>tools<|sep|>{tool_call}<|close|>tools<|sep|>",
+            tool_call='<|open|>call tool="{name}" index="{index}"<|sep|>{arguments}<|close|>call<|sep|>',
+            arguments=PerArgument(
+                '<|open|>argument key="{key}" type="{type}"<|sep|>{value}<|close|>argument<|sep|>',
+                json=Json(ensure_ascii=False),
+                type_from=JsonType(),
+                raw_values="keep",
+                unparsed_string="block",
+                block='<|open|>json type="object"<|sep|>{value}<|close|>json<|sep|>',
+            ),
+            index_start=1,
+        ),
+        tool_result_policy=ToolResultPolicy(
+            tool_result=(
+                '<|open|>message role="tool" tool="{tool_name}" index="{index}"<|sep|>{content}'
+                "<|close|>message<|sep|><|end_of_msg|>"
+            ),
+            merge=False,
+            order="call_when_all_match",
+            index_start=1,
+        ),
+    )
+
+
+register_template(_kimi_k3("kimi-k3", "join"))
 
 # Skills-aware Qwen template demonstrating the new section-template pattern.
 # Matches Qwen 3.5's stock chat-template structure verbatim for the tools
