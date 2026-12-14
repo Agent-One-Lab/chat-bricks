@@ -451,6 +451,13 @@ class Renderer:
             work_messages, tools_raw, tools_block, skills_str, insert_tools_idx
         )
 
+        # Step 2b – request options (RequestPolicy): after the last message
+        request_text = self._request_text()
+        if request_text:
+            elements.append(request_text)
+            roles.append(Role.SYSTEM)
+            element_token_ids.append(None)
+
         # Step 3 – append generation prefix if needed
         if add_generation_prompt:
             self._maybe_add_generation_prompt(elements, roles)
@@ -464,6 +471,19 @@ class Renderer:
             elements, roles, element_token_ids
         )
         return prompt, elements, mask_flags, element_token_ids
+
+    def _request_text(self) -> str:
+        """The text for this render's ``tool_choice`` / ``response_format``
+        (``Template.request_policy``); empty without the policy."""
+        policy = self.template.request_policy
+        if policy is None:
+            return ""
+        segments = self.template.segments
+        if segments is not None:
+            schema = policy.schema_text(self.arguments.get("response_format"), self.template.name)
+            if schema is not None:
+                segments.check_template_text(schema, "response_format schema", self.template.name)
+        return policy.text(self.arguments, self.template.name)
 
     def _check_message_tools(self, messages: List[Dict]) -> None:
         """Refuse ``tools`` on a message where the official format does not read

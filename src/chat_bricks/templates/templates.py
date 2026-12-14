@@ -247,6 +247,9 @@ class Template:
             tokens as special tokens, each piece of message data on its own as
             plain text (see ``chat_bricks.policies.segments``). None: the
             elements are tokenized whole.
+        request_policy: The text written for the request options ``tool_choice``
+            and ``response_format`` (see ``RequestPolicy``), after the last message
+            and before the generation prompt. None: the template does not accept them.
     """
 
     # The name of this template
@@ -316,6 +319,8 @@ class Template:
     aliases: "Aliases" = None
     # Piece-by-piece tokenization (Kimi K3)
     segments: "Segments" = None
+    # Text for tool_choice / response_format (Kimi K3)
+    request_policy: "RequestPolicy" = None
 
     ## vision part
     vision_start: str = None
@@ -449,6 +454,8 @@ class Template:
         if self._has_requirements():
             # Input checks the template declares can be switched off in one place.
             declared.append(Argument("strict", type=bool, default=True))
+        if self.request_policy is not None:
+            declared += self.request_policy.arguments()
         declared += list(self.arguments or [])
         names = [a.name for a in declared]
         duplicates = sorted({n for n in names if names.count(n) > 1})

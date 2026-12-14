@@ -1058,6 +1058,8 @@ class JinjaGenerator:
         policy that has no Jinja translation yet, so that nothing is written that
         would render differently from the renderer."""
         template = self.template
+        if template.request_policy is not None:
+            raise self._unsupported("a RequestPolicy (tool_choice / response_format)")
         reasoning = template.reasoning
         if reasoning is not None:
             effort = reasoning.effort
