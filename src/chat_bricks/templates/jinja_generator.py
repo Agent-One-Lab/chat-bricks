@@ -1060,6 +1060,8 @@ class JinjaGenerator:
         template = self.template
         if template.request_policy is not None:
             raise self._unsupported("a RequestPolicy (tool_choice / response_format)")
+        if template.global_policy is not None and template.global_policy.refuse_none_content:
+            raise self._unsupported("GlobalPolicy(refuse_none_content=True)")
         if template.system_policy.default_when_empty:
             raise self._unsupported("SystemPolicy(default_when_empty=True)")
         if template.system_policy.message_fields:

@@ -31,6 +31,10 @@ class GlobalPolicy:
             BOS token. None: as the tokenizer's ``add_bos_token`` says (added
             when the attribute is missing). ``False`` for models whose official
             encoding has none although the tokenizer defines one (Kimi).
+        refuse_none_content: A user or assistant message whose content is
+            given as None raises ``ConversationError`` (MiniMax-M2.5's template
+            writes it as the text "None"). A message without content is not
+            affected.
     """
 
     prefix: str = None
@@ -38,3 +42,4 @@ class GlobalPolicy:
     user_separator: str = None
     attribute_escape: Optional[Callable[[str], str]] = None
     add_bos: Optional[bool] = None
+    refuse_none_content: bool = False

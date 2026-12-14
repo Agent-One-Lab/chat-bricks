@@ -433,6 +433,7 @@ class Renderer:
 
         # Step 1 – decide tool placement & clone messages
         self._check_message_tools(messages)
+        self._check_none_content(messages)
         replaced = self.template.tool_policy.message_tools == "instead"
         self._tools = tools or next(
             (m["tools"] for m in messages if m.get("tools") and not replaced), None
@@ -490,6 +491,18 @@ class Renderer:
             if schema is not None:
                 segments.check_template_text(schema, "response_format schema", self.template.name)
         return policy.text(self.arguments, self.template.name)
+
+    def _check_none_content(self, messages: List[Dict]) -> None:
+        """``GlobalPolicy.refuse_none_content``."""
+        if not (self._global_policy and self._global_policy.refuse_none_content):
+            return
+        for index, message in enumerate(messages):
+            if message.get("role") in ("user", "assistant") and "content" in message and message["content"] is None:
+                raise ConversationError(
+                    f"Template '{self.template.name}': message {index} ({message['role']}) has "
+                    f"content None, which the official template writes as the text \"None\". "
+                    f"Give \"\" for no content."
+                )
 
     def _check_message_tools(self, messages: List[Dict]) -> None:
         """Refuse ``tools`` on a message where the official format does not read
