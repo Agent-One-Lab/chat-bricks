@@ -378,6 +378,39 @@ def _answered_by(result: Dict, name: Optional[str]) -> Dict:
     return result
 
 
+def _id_of(item) -> str:
+    """GLM-5.3's id of a call or result: ``tool_call_id``, else ``id``, as
+    text; empty when neither is set (or both are empty)."""
+    for key in ("tool_call_id", "id"):
+        value = item.get(key) if isinstance(item, dict) else None
+        if value:
+            return str(value)
+    return ""
+
+
+def _in_call_order_when_ids_unique(run: List[Dict], previous: Optional[Dict]) -> List[Dict]:
+    """``order="call_when_ids_unique"``: ``run`` in the order of the calls of
+    ``previous``, when the ids allow it (see ``ToolResultPolicy``)."""
+    calls = previous.get("tool_calls") if isinstance(previous, dict) and previous.get("role") == "assistant" else None
+    if not calls:
+        return run
+    call_ids = [_id_of(call) for call in calls]
+    result_ids = [_id_of(result) for result in run]
+    if (
+        "" in call_ids
+        or "" in result_ids
+        or len(set(call_ids)) != len(call_ids)
+        or len(set(result_ids)) != len(result_ids)
+        or not set(result_ids) <= set(call_ids)
+    ):
+        return run
+    position = {call_id: index for index, call_id in enumerate(call_ids)}
+    return sorted(run, key=lambda result: position[_id_of(result)])
+
+
+ORDERS = ("message", "call", "call_when_all_match", "call_when_ids_unique")
+
+
 @dataclasses.dataclass
 class ToolResultPolicy:
     """How tool results are written.
@@ -414,6 +447,12 @@ class ToolResultPolicy:
             ``tool_call_id``, else ``id``); each then takes its call's name as
             ``tool`` (and ``name``, when it has one). A run with any other
             result is left as it is.
+            ``"call_when_ids_unique"`` (GLM-5.3) sorts a run of consecutive
+            tool messages by the order of the calls of the assistant message
+            right before it, only when every call and every result has an id
+            (``tool_call_id``, else ``id``; empty values do not count), no id
+            repeats on either side, and every result's id is a call's id.
+            Otherwise the run is left as it is.
     """
 
     tool_result: str = "{content}"
@@ -431,16 +470,16 @@ class ToolResultPolicy:
             raise ValueError("ToolResultPolicy.tool_result must contain {content}.")
         if "{tool_result}" not in self.tool_results:
             raise ValueError("ToolResultPolicy.tool_results must contain {tool_result}.")
-        if self.order not in ("message", "call", "call_when_all_match"):
-            raise ValueError("ToolResultPolicy.order must be 'message', 'call' or 'call_when_all_match'.")
+        if self.order not in ORDERS:
+            raise ValueError(f"ToolResultPolicy.order must be one of {ORDERS!r}.")
         if self.merge_following_user and not self.merge:
             raise ValueError("merge_following_user needs merge=True.")
 
     def reorder(self, messages: List[Dict]) -> List[Dict]:
-        """``order="call_when_all_match"``: the conversation with each run of
-        consecutive tool messages in call order, when every one answers a call
-        of the last assistant turn. The given messages are not changed."""
-        if self.order != "call_when_all_match":
+        """``order="call_when_all_match"`` / ``"call_when_ids_unique"``: the
+        conversation with each run of consecutive tool messages in call order,
+        when the order's condition holds. The given messages are not changed."""
+        if self.order not in ("call_when_all_match", "call_when_ids_unique"):
             return messages
         output: List[Dict] = []
         calls: Dict[str, tuple] = {}
@@ -457,6 +496,10 @@ class ToolResultPolicy:
             while j < len(messages) and messages[j].get("role") == "tool":
                 j += 1
             run = messages[i:j]
+            if self.order == "call_when_ids_unique":
+                output.extend(_in_call_order_when_ids_unique(run, messages[i - 1] if i else None))
+                i = j
+                continue
             matched = []
             for result in run:
                 call_id = result.get("tool_call_id", result.get("id"))
