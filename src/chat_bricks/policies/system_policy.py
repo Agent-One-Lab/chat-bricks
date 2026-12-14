@@ -41,6 +41,10 @@ class SystemPolicy:
     #   "keep"       a section like any other: the block is written, and the
     #                separator stands between it and the next section
     empty_system_message: str = None
+    # A first system message whose content is empty ("", None or an empty
+    # list) is written with the template's default ``system_message`` instead,
+    # in ``system_template`` (MiniMax-M2). A list of empty parts is not empty.
+    default_when_empty: bool = False
 
     def __post_init__(self):
         if self.separator is None:

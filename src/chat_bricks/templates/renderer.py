@@ -858,7 +858,9 @@ class Renderer:
         logger.debug(
             f"[Template] Encoding system message for template: {self.template.name}"
         )
-        system_message = self._content_text(content)
+        # SystemPolicy.default_when_empty: written like the default message
+        default = self.template.system_policy.default_when_empty and not content
+        system_message = self.template.system_message if default else self._content_text(content)
 
         if self.template.system_policy.content_processor is not None:
             system_message = self.template.system_policy.content_processor(
@@ -866,7 +868,7 @@ class Renderer:
             )
 
         return self._format_system_template(
-            self._data(system_message),
+            system_message if default else self._data(system_message),
             tools=tools,
             skills=skills,
             system_message_given=True,

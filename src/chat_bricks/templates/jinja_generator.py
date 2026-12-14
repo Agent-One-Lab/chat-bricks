@@ -1060,6 +1060,8 @@ class JinjaGenerator:
         template = self.template
         if template.request_policy is not None:
             raise self._unsupported("a RequestPolicy (tool_choice / response_format)")
+        if template.system_policy.default_when_empty:
+            raise self._unsupported("SystemPolicy(default_when_empty=True)")
         reasoning = template.reasoning
         if reasoning is not None:
             effort = reasoning.effort
