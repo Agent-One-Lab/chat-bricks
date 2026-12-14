@@ -27,6 +27,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "kimi_k3"
 # golden file name -> (builtin template, official tokenizer)
 MODELS = {
     "k3": ("kimi-k3", "moonshotai/Kimi-K3"),
+    "k3.1": ("kimi-k3.1", "moonshotai/Kimi-K3.1-Pro"),
 }
 # Cases only the builtins refuse
 REFUSED = {"empty_first_field", "media"}

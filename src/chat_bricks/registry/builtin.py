@@ -1144,6 +1144,10 @@ def _kimi_k3(name, text_parts):
 
 register_template(_kimi_k3("kimi-k3", "join"))
 
+# moonshotai/Kimi-K3.1-Pro: K3, but a message with non-empty reasoning has
+# each of its text parts tokenized on its own (empty parts skipped).
+register_template(_kimi_k3("kimi-k3.1", "separate_with_reasoning"))
+
 # Skills-aware Qwen template demonstrating the new section-template pattern.
 # Matches Qwen 3.5's stock chat-template structure verbatim for the tools
 # section, plus an additional ``# Skills`` block in the same style.
