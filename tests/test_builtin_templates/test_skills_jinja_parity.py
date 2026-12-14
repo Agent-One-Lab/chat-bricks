@@ -1,7 +1,7 @@
 """Jinja parity tests for skills.
 
 The :class:`JinjaGenerator` was updated to emit ``_skills_template`` /
-``_single_skill_template`` / ``_skill_joiner`` macros that consume a ``skills``
+``_single_skill_template`` / ``_skill_separator`` macros that consume a ``skills``
 variable passed via ``tokenizer.apply_chat_template(messages, skills=...)``.
 
 These tests pin the contract: the Python ``Chat.prompt()`` output and the
@@ -100,7 +100,7 @@ def test_jinja_template_string_contains_skill_machinery(tokenizer):
     # The machinery added by JinjaGenerator for the skills section
     assert "_skills_template" in jinja_str
     assert "_single_skill_template" in jinja_str
-    assert "_skill_joiner" in jinja_str
+    assert "_skill_separator" in jinja_str
 
 
 def test_jinja_ignores_skills_for_template_without_skills_template(tokenizer):

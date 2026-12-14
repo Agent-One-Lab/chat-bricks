@@ -4,8 +4,8 @@ Covers the four states (none / tools-only / skills-only / both), object vs dict
 skill entries, custom ``single_skill_template``, and that a template without a
 ``skills_template`` ignores the ``skills=`` argument cleanly.
 
-Also covers SkillPolicy customisation (content_processor, joiner), Chat.prompt_with_mask
-threading skills through, Qwen3Template + skills, HFTemplate's accept-and-ignore
+Also covers SkillPolicy customisation (content_processor, separator), Chat.prompt_with_mask
+threading skills through, a thinking template + skills, HFTemplate's accept-and-ignore
 contract, and that Template.copy() preserves skill-related fields.
 """
 
@@ -14,8 +14,7 @@ from dataclasses import dataclass
 import pytest
 
 from chat_bricks import Chat, Template, register_template
-from chat_bricks.policies import SkillPolicy
-from chat_bricks.templates import Qwen3Template
+from chat_bricks.policies import ReasoningPolicy, SkillPolicy
 
 
 SYSTEM_MESSAGES = [
@@ -191,20 +190,20 @@ def test_skill_policy_content_processor_runs_per_entry():
     assert out == "- a: FIRST\n- b: SECOND"
 
 
-def test_skill_policy_custom_joiner_rendered_in_prompt():
-    """A non-default joiner on SkillPolicy should appear in the rendered block."""
+def test_skill_policy_custom_separator_rendered_in_prompt():
+    """A non-default separator on SkillPolicy should appear in the rendered block."""
     register_template(
         Template(
-            name="qwen-skills-comma-joiner",
+            name="qwen-skills-comma-separator",
             system_template="<|im_start|>system\n{system_message}{skills}<|im_end|>\n",
             skills_template="\n<skills>{skills}</skills>",
             user_template="<|im_start|>user\n{content}<|im_end|>\n",
             assistant_template="<|im_start|>assistant\n{content}<|im_end|>\n",
             stop_words=["<|im_end|>"],
-            skill_policy=SkillPolicy(joiner=" | "),
+            skill_policy=SkillPolicy(separator=" | "),
         )
     )
-    prompt = Chat("qwen-skills-comma-joiner", SYSTEM_MESSAGES, skills=SKILLS).prompt()
+    prompt = Chat("qwen-skills-comma-separator", SYSTEM_MESSAGES, skills=SKILLS).prompt()
     # Two entries joined by " | " should land between the wrapping tags
     assert "<skills>- add-numbers: Adds two integers. | - word-count: Counts words in text.</skills>" in prompt
 
@@ -227,28 +226,33 @@ def test_prompt_with_mask_threads_skills_through():
 
 
 # ---------------------------------------------------------------------------
-# Qwen3Template + skills (separate render path: Qwen3Renderer)
+# Thinking template + skills
 # ---------------------------------------------------------------------------
 
 
-def test_qwen3_template_renders_skills_block():
-    """Qwen3Renderer.render accepts ``skills=`` — verify it actually flows
-    through to the system prompt, with and without thinking mode."""
+def test_thinking_template_renders_skills_block():
+    """A template with a reasoning policy accepts ``skills=`` — verify it flows
+    through to the system prompt, with thinking on and off."""
     register_template(
-        Qwen3Template(
+        Template(
             name="qwen3-skills-test",
             system_template="<|im_start|>system\n{system_message}{skills}<|im_end|>\n",
             skills_template="\n\n# Skills\n<skills>\n{skills}\n</skills>",
             user_template="<|im_start|>user\n{content}<|im_end|>\n",
-            assistant_template="<|im_start|>assistant{content}<|im_end|>\n",
-            generation_prompt="<|im_start|>assistant\n",
+            assistant_template="<|im_start|>assistant\n{think_block}{content}<|im_end|>\n",
+            generation_prompt="<|im_start|>assistant\n{think_prefill}",
             stop_words=["<|im_end|>"],
+            reasoning=ReasoningPolicy(
+                think_block="<think>\n{reasoning_content}\n</think>\n\n",
+                off="<think>\n\n</think>\n\n",
+                prefill="",
+            ),
         )
     )
 
     chat = Chat("qwen3-skills-test", SYSTEM_MESSAGES, skills=SKILLS)
-    # Default render (no thinking)
-    prompt = chat.prompt()
+    # Thinking off
+    prompt = chat.prompt(enable_thinking=False)
     assert "# Skills" in prompt
     assert "- add-numbers: Adds two integers." in prompt
 
@@ -301,7 +305,7 @@ def test_template_copy_preserves_skill_fields():
         user_template="<|im_start|>user\n{content}<|im_end|>\n",
         assistant_template="<|im_start|>assistant\n{content}<|im_end|>\n",
         stop_words=["<|im_end|>"],
-        skill_policy=SkillPolicy(joiner="; "),
+        skill_policy=SkillPolicy(separator="; "),
     )
     copied = original.copy()
     assert copied.skills_template == original.skills_template
@@ -309,6 +313,6 @@ def test_template_copy_preserves_skill_fields():
     # Policy must be deep-copied, not aliased — mutating the copy should not
     # touch the original.
     assert copied.skill_policy is not original.skill_policy
-    assert copied.skill_policy.joiner == "; "
-    copied.skill_policy.joiner = "!"
-    assert original.skill_policy.joiner == "; "
+    assert copied.skill_policy.separator == "; "
+    copied.skill_policy.separator = "!"
+    assert original.skill_policy.separator == "; "

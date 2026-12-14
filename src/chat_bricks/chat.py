@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, Dict, List, Union
 
+from .errors import ConversationError, content_part_type
 from .registry import get_template
 from .templates import HFTemplate, Template
 
@@ -55,20 +56,21 @@ class Chat:
         self.ignore_tool_calls = ignore_tool_calls
         self.use_token_ids = use_token_ids
         self.messages = self.preprocess_messages(messages)
-        logger.debug(f"[chat-bricks/Chat] Messages: {self.messages}")
         self.tokenizer = tokenizer
         self.tools = tools
         self.skills = skills
         self.flags = {}
 
     def _detect_labels(self, messages):
+        if not messages:
+            raise ConversationError("The conversation has no messages.")
         message = messages[0]
         if "role" in message and "content" in message:
             return "role", "content"
         elif "from" in message and "value" in message:
             return "from", "value"
         else:
-            raise ValueError("Cannot find role label and content label in the data.")
+            raise ConversationError("Cannot find role label and content label in the data.")
 
     def preprocess_messages(self, messages: List[Dict]) -> List[Dict]:
         """
@@ -90,21 +92,24 @@ class Chat:
 
     def _convert_single_message_to_hf_format(self, message: Dict) -> Dict:
         if isinstance(message["content"], str):
-            if self.use_list_content:
+            # chat-bricks templates take string content as it is (some write a
+            # string differently from a list of parts); HF vision templates
+            # expect a list of parts.
+            if self.use_list_content and isinstance(self.template, HFTemplate):
                 message["content"] = [{"type": "text", "text": message["content"]}]
         elif isinstance(message["content"], list):
             if self.use_list_content:
                 for item in message["content"]:
-                    if item["type"] == "text":
+                    if content_part_type(item) == "text":
                         continue
                     elif item["type"] in ["image", "image_url"]:
                         pass
                     else:
-                        raise ValueError(f"Invalid message type: {item['type']}")
+                        raise ConversationError(f"Invalid message type: {item['type']}")
             else:
                 if (
                     len(message["content"]) == 1
-                    and message["content"][0]["type"] == "text"
+                    and content_part_type(message["content"][0]) == "text"
                 ):
                     message["content"] = message["content"][0]["text"]
 
@@ -126,11 +131,40 @@ class Chat:
             }
             if "tool_calls" in message:
                 hf_message["tool_calls"] = message["tool_calls"]
+            # ``tool_call_id`` ties a tool result to its call (templates that
+            # order or label results need it); ``tools`` is a catalogue attached
+            # to one message rather than to the whole conversation.
+            for key in ("tool_call_id", "tools"):
+                if key in message:
+                    hf_message[key] = message[key]
+            # A message's name, for templates that write it (name_template)
+            if "name" in message and getattr(self.template, "name_template", None) is not None:
+                hf_message["name"] = message["name"]
+            # The tool a result came from, for templates that label results
+            # with it ({tool_name}), and the id of the call it answers when it
+            # is given as ``id`` (order="call_when_all_match")
+            # Fields the template writes for a system message (current_date, ...)
+            system_policy = getattr(self.template, "system_policy", None)
+            if hf_message["role"] == "system" and system_policy is not None:
+                for key in system_policy.message_fields or {}:
+                    if key in message:
+                        hf_message[key] = message[key]
+            if hf_message["role"] == "tool":
+                for key in ("tool", "name", "id"):
+                    if key in message:
+                        hf_message[key] = message[key]
             # Reasoning must survive normalization: HF chat templates (e.g.
             # Qwen3) read ``reasoning_content`` to render <think> blocks, and
             # dropping it here silently trains empty thinking.
             if "reasoning_content" in message:
                 hf_message["reasoning_content"] = message["reasoning_content"]
+            # ``reasoning`` is the common alias of ``reasoning_content``, and
+            # ``reasoning_effort`` records the effort level a turn was sampled
+            # at (templates whose think tag depends on effort read it back).
+            # Templates may also declare native reasoning fields of their own.
+            for key in self._reasoning_fields():
+                if key in message:
+                    hf_message[key] = message[key]
             # Generated token ids must survive normalization too: tokenization
             # splices them for assistant turns to avoid retokenization drift.
             # Dropping them here falls back to re-encoding text, which is what
@@ -143,6 +177,13 @@ class Chat:
             self._convert_single_message_to_hf_format(message)
 
         return hf_messages
+
+    def _reasoning_fields(self) -> List[str]:
+        fields = ["reasoning", "reasoning_effort"]
+        aliases = getattr(self.template, "aliases", None)
+        if aliases is not None:
+            fields += list(aliases.message_effort)
+        return fields
 
     def set_messages(self, messages: List[Dict]):
         """Set the messages for the chat."""
@@ -208,6 +249,7 @@ class Chat:
         skills=None,
         processor=None,
         train_on_last_turn_only=False,
+        return_tensors: str = "pt",
         **kwargs,
     ) -> List[int]:
         """Tokenize the messages.
@@ -218,6 +260,8 @@ class Chat:
             tools: The tools to use for the chat.
             skills: Optional list of skill objects/dicts (see ``Chat.__init__``).
             processor: The processor to use for the chat.
+            return_tensors: ``"pt"`` (default) returns torch tensors of shape
+                ``(1, n)``; ``None`` returns plain lists of length ``n``.
 
         Returns:
             inputs (dict): Inputs for helping training.
@@ -248,7 +292,7 @@ class Chat:
         return self.template.encode(
             messages=self.messages,
             tokenizer=tokenizer,
-            return_tensors="pt",
+            return_tensors=return_tensors,
             tools=tools,
             skills=skills,
             add_generation_prompt=add_generation_prompt,

@@ -1,12 +1,19 @@
 from .chat import Chat
 from .constants import Role, ToolPlacement
-from .policies import (AssistantPolicy, GlobalPolicy, JsonCompactFormatter,
-                       JsonFormatter, JsonFormatterNoBreakLine,
+from .errors import ConversationError
+from .policies import (Aliases, Argument, AssistantPolicy, By, Drop, Effort,
+                       GlobalPolicy, Json, JsonCompactFormatter, JsonObject, JsonType,
+                       Keep, PerArgument, PrefillMismatchError,
+                       ReasoningPolicy, RequestPolicy,
+                       TemplateArgumentError, ToolCallPolicy,
+                       ToolResultPolicy,
+                       FunctionJsonFormatter, JsonFormatter, JsonFormatterNoBreakLine,
                        JsonIndentedFormatter, JsonMinifiedFormatter,
                        JsonQwenFormatter, Llama32DateProcessor,
                        Qwen25AssistantContentProcessor, SystemContentProcessor,
                        SystemPolicy, ToolContentProcessor, ToolFormatter,
-                       ToolMainContentProcessor, ToolPolicy)
+                       ToolMainContentProcessor, ToolPolicy, TypeScriptFormatter, Segments,
+                       xml_attribute)
 from .registry import get_template, register_template
 from .templates import HFTemplate, Qwen3Template, Template
 from .utils import (compare_hf_template, display_messages, image_to_data_uri,
@@ -27,8 +34,25 @@ def __getattr__(name):
 
 __all__ = [
     "Chat",
+    "ConversationError",
+    "Json",
+    "JsonObject",
+    "JsonType",
+    "PerArgument",
+    "ToolCallPolicy",
+    "ToolResultPolicy",
+    "Aliases",
+    "Argument",
+    "By",
+    "Drop",
+    "Effort",
+    "Keep",
+    "ReasoningPolicy",
+    "PrefillMismatchError",
+    "TemplateArgumentError",
     "AssistantPolicy",
     "GlobalPolicy",
+    "xml_attribute",
     "JsonFormatter",
     "Llama32DateProcessor",
     "Qwen25AssistantContentProcessor",
@@ -56,8 +80,12 @@ __all__ = [
     "Role",
     "JsonCompactFormatter",
     "JsonFormatterNoBreakLine",
+    "FunctionJsonFormatter",
     "JsonIndentedFormatter",
     "JsonMinifiedFormatter",
     "JsonQwenFormatter",
+    "RequestPolicy",
+    "Segments",
     "ToolFormatter",
+    "TypeScriptFormatter",
 ]

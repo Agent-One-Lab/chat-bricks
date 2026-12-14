@@ -18,3 +18,4 @@ class Role(Enum):
     ASSISTANT = "assistant"
     TOOL = "tool"
     ASSISTANT_PREFIX = "assistant_prefix"
+    EXTRA = "extra"  # a template-defined extra role (e.g. developer)
